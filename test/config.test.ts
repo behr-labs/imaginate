@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import example from "../config.example.json" with { type: "json" };
 import { ConfigError, parseUserConfig } from "../src/config/schema.ts";
-import { allowedModels } from "../src/models.ts";
+import { allowedModels, zeroRetention } from "../src/models.ts";
 
 const EXTRA = {
   id: "example/painter-1",
@@ -19,6 +19,20 @@ describe("USER_CONFIG parsing", () => {
       expect(config.require_zero_retention).toBe(true);
       expect([...allowedModels(config).keys()]).toEqual(["nano-banana", "nano-banana-2", "mai"]);
     }
+  });
+
+  it("leaves GPT Image out until its retention is accepted, and excepts nothing else", () => {
+    const keys = (value: object) => [...allowedModels(parseUserConfig(JSON.stringify(value))).keys()];
+    expect(keys({ allowed_models: ["mai", "gpt-image"] })).toEqual(["mai"]);
+    expect(keys({ allow_safety_retention: ["mai"] })).not.toContain("gpt-image");
+    expect(keys({ allow_safety_retention: ["gpt-image"], allowed_models: ["mai"] })).toEqual(["mai"]);
+    expect(keys({ require_zero_retention: false })).toContain("gpt-image");
+
+    const config = parseUserConfig(JSON.stringify({ allow_safety_retention: ["gpt-image"] }));
+    expect(allowedModels(config).has("gpt-image")).toBe(true);
+    expect([...allowedModels(config).keys()].filter((key) => !zeroRetention(config, key))).toEqual([
+      "gpt-image",
+    ]);
   });
 
   // An example uploaded unchanged must not let anyone sign in.

@@ -1,10 +1,10 @@
 // The only code path that calls OpenRouter.
 //
 // Every request names one model and one provider, turns provider fallbacks
-// off, denies data collection and, unless the deployer turned it off, asks for
-// zero data retention. OpenRouter's image replies do not say which provider
-// answered, so the pin in the request is the control; there is nothing in the
-// reply to check it against.
+// off, denies data collection and, unless the deployer made an exception for
+// the model or turned the rule off, asks for zero data retention. OpenRouter's
+// image replies do not say which provider answered, so the pin in the request
+// is the control; there is nothing in the reply to check it against.
 //
 // Nothing here logs, and an upstream error becomes a code: its text can echo
 // the prompt.
@@ -39,6 +39,7 @@ export function buildRequest(request: PictureRequest, zeroRetention: boolean): R
     prompt,
     n: 1,
     ...(size === null ? {} : { resolution: size }),
+    ...(model.quality === undefined ? {} : { quality: model.quality }),
     ...(ratio === null ? {} : { aspect_ratio: ratio }),
     ...(transparent ? { background: "transparent" } : {}),
     ...(references.length === 0

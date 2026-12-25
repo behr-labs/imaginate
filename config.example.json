@@ -1,8 +1,9 @@
 {
   "allowed_github_ids": [0],
-  "allowed_models": ["nano-banana", "nano-banana-2", "mai"],
+  "allowed_models": ["nano-banana", "nano-banana-2", "mai", "gpt-image"],
   "extra_models": {},
   "require_zero_retention": true,
+  "allow_safety_retention": [],
   "max_running": 3,
   "timeout_s": 300
 }

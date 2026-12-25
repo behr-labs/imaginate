@@ -37,18 +37,26 @@ on "ask first" in Claude's connector settings if you want to approve each one.
 
 ### The models
 
-| Key             | Model                   | Provider      | Chosen for                                                  |
-| --------------- | ----------------------- | ------------- | ----------------------------------------------------------- |
-| `nano-banana`   | Google Nano Banana 3    | Google Vertex | Photos, words in the picture, diagrams, edits. The default. |
-| `nano-banana-2` | Google Nano Banana 2.1  | Google Vertex | Painting, illustration, concept art.                        |
-| `mai`           | Microsoft MAI-Image-2.7 | Azure         | A second try from another lab.                              |
+| Key             | Model                         | Provider      | Chosen for                                                         |
+| --------------- | ----------------------------- | ------------- | ------------------------------------------------------------------ |
+| `nano-banana`   | Google Nano Banana 3          | Google Vertex | Photos, words in the picture, diagrams, edits. The default.        |
+| `nano-banana-2` | Google Nano Banana 2.1        | Google Vertex | Painting, illustration, concept art.                               |
+| `mai`           | Microsoft MAI-Image-2.7       | Azure         | New pictures from a description; a second try from another lab.    |
+| `gpt-image`     | OpenAI GPT Image 2.6 Sunburst | OpenAI        | The best result when quality matters most. Off until you allow it. |
+
+`gpt-image` is off at first because OpenRouter has no zero-retention endpoint
+for it: OpenAI may keep prompts and pictures, for 30 days by its own
+documentation, to check for abuse. [Allowing GPT Image](INSTALL.md#allowing-gpt-image)
+says how to switch it on.
 
 They are in `src/models.ts`. You can allow fewer, or add your own, in your
 configuration. A model that is not on the list cannot be called, whatever a
 chat asks for.
 
-A picture costs roughly US$0.03 to US$0.11 at these models' prices in December
-2026. The panel shows what each one really cost.
+A picture from the first three costs roughly US$0.03 to US$0.11 at December 2026
+prices. OpenAI charges by the token and publishes no price for a picture, so the
+US$0.30 shown for `gpt-image` is a guess, set so that Claude asks first. After
+your first picture with it, the most one has cost you is used instead. The panel shows what each one really cost.
 
 ## Install
 
@@ -64,14 +72,15 @@ be called, and the retention rule. They live in one file on your computer,
 `~/.config/imaginate/config.json`, uploaded with `just config`. No tool can
 read or change them, so nothing said in a chat can either.
 
-| Setting                  | Default | Meaning                                                              |
-| ------------------------ | ------- | -------------------------------------------------------------------- |
-| `allowed_github_ids`     | none    | Numeric GitHub user IDs that may sign in. Empty refuses everyone.    |
-| `allowed_models`         | all     | The model keys that may be used.                                     |
-| `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model). |
-| `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                 |
-| `max_running`            | 3       | Pictures one account may have in progress.                           |
-| `timeout_s`              | 300     | How long one model call may take, up to 600.                         |
+| Setting                  | Default | Meaning                                                                                      |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------- |
+| `allowed_github_ids`     | none    | Numeric GitHub user IDs that may sign in. Empty refuses everyone.                            |
+| `allowed_models`         | all     | The model keys that may be used.                                                             |
+| `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model).                         |
+| `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                                         |
+| `allow_safety_retention` | none    | Model keys excepted from that rule: see [Allowing GPT Image](INSTALL.md#allowing-gpt-image). |
+| `max_running`            | 3       | Pictures one account may have in progress.                                                   |
+| `timeout_s`              | 300     | How long one model call may take, up to 600.                                                 |
 
 **Everyday settings** are kept on the server, one set for each account, and
 Claude changes them when you ask. The cost limit there (`confirm_over_usd`,
@@ -97,7 +106,7 @@ Four parties see something:
 
 1. **Cloudflare** runs the Worker and holds your storage. It can in principle read both.
 2. **OpenRouter** passes each request on. Switch off prompt logging and training use in your account.
-3. **The model's provider** receives the prompt and any pictures sent with it. Each request names one provider, forbids any other, refuses data collection and asks for zero retention.
+3. **The model's provider** receives the prompt and any pictures sent with it. Each request names one provider, forbids any other, refuses data collection and asks for zero retention, unless you made an exception for that model.
 4. **Your Claude client** shows the picture, and Claude sees a small copy when it checks its work.
 
 ### Security invariants

@@ -369,7 +369,8 @@ provider's own words.
 An account setting at OpenRouter can block every call, whatever this server
 sends. If your account requires zero data retention and forbids "safety
 retention", Google's models may have no endpoint left. A guardrail that limits
-providers or regions does the same.
+providers or regions does the same. If only `gpt-image` fails, see
+[Allowing GPT Image](#allowing-gpt-image).
 
 ### Claude says there is no small copy
 
@@ -467,6 +468,26 @@ The panel shows what each picture cost, and `picture_guide` gives the averages
 of the last 90 days. Cloudflare's free allowances (10 GB in R2, 100,000 requests
 a day, 5,000 image transformations a month) are far more than one person uses.
 
+## Allowing GPT Image
+
+OpenRouter has no zero-retention endpoint for OpenAI's picture models, so
+`gpt-image` stays off until you accept that OpenAI may keep prompts and
+pictures for its own safety checks. Every other rule still holds for it: one
+provider, no fallback, data collection refused.
+
+1. Add this to your configuration file, and run `just config`:
+
+   ```json
+   "allow_safety_retention": ["gpt-image"]
+   ```
+
+   If you list `allowed_models`, add `gpt-image` there too.
+2. If your OpenRouter account requires zero data retention for OpenAI, switch
+   that off for OpenAI in its privacy settings. It applies to everything that
+   uses the account, not only this server.
+
+The same setting makes an exception for a model of your own.
+
 ## Adding a model
 
 Put it under `extra_models` in your configuration file, and in
@@ -492,7 +513,8 @@ Put it under `extra_models` in your configuration file, and in
 `id` and `provider` are OpenRouter's names, from the model's page there. The
 provider is pinned: if it stops serving the model, calls fail and nothing goes
 elsewhere. Check that it meets your retention rule first. Leave `sizes` empty
-for a model that takes no size, and give its price as `"any"`.
+for a model that takes no size, and give its price as `"any"`. A model that
+takes a quality instead can have `"quality": "high"`.
 
 ## Local development
 

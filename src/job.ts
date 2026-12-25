@@ -14,7 +14,7 @@ import { composePrompt } from "./brief.ts";
 import { parseUserConfig } from "./config/schema.ts";
 import { PictureError } from "./errors.ts";
 import { type MediaType, sniff } from "./image.ts";
-import { allowedModels, SIZES } from "./models.ts";
+import { allowedModels, SIZES, zeroRetention } from "./models.ts";
 import { makePicture } from "./openrouter.ts";
 import { type JobSpec, Store } from "./store.ts";
 
@@ -131,7 +131,7 @@ export async function runJob(
       },
       {
         apiKey: env.OPENROUTER_API_KEY,
-        zeroRetention: config.require_zero_retention,
+        zeroRetention: zeroRetention(config, spec.model),
         timeoutMs: config.timeout_s * 1000,
         fetch: deps.fetch,
       },
