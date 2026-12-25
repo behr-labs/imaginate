@@ -252,9 +252,9 @@ describe("making a picture", () => {
   });
 
   it.each([
-    [() => new Response("<html>"), "not_json"],
-    [() => Response.json({ data: [{ url: "x" }] }), "no_picture"],
-    [() => Response.json({ data: [{ b64_json: "a-_b" }] }), "not_base64"],
+    [() => new Response("<html>"), "not_json", null],
+    [() => Response.json({ data: [{ url: "x" }] }), "no_picture", null],
+    [() => Response.json({ data: [{ b64_json: "a-_b" }] }), "not_base64", null],
     [() => Response.json({ data: [{ b64_json: btoa("I cannot draw a heron") }] }), "unknown_format", "text"],
     [
       () => Response.json({ data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }] }),
@@ -265,9 +265,7 @@ describe("making a picture", () => {
     world.modelReply = answer;
     const id = await made();
     const { failures } = (await tool("list_failures", { picture_id: id })).value as { failures: Json[] };
-    expect(failures).toMatchObject([
-      { error: "bad_reply", reply_form: { problem, picture_start: start ?? null } },
-    ]);
+    expect(failures).toMatchObject([{ error: "bad_reply", reply_form: { problem, picture_start: start } }]);
   });
 
   it("keeps the earlier picture when it is edited, and sends it first", async () => {
