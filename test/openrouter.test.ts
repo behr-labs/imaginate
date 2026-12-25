@@ -28,6 +28,29 @@ describe("unpacking a streamed reply", () => {
     }
   });
 
+  // OpenAI's reply carries as much of its own encrypted data as it does picture.
+  it.each([61, 4097, 65_536])(
+    "takes a picture with a long text beside it, in pieces of %i bytes",
+    async (step) => {
+      const picture = bytes.toBase64();
+      for (const long of ["-_".repeat(150_000), '\\"\\\\\\u00e9'.repeat(4000)]) {
+        const text = `{"data":[{"note":"a \\"b64_json\\": \\"x\\\\","b64_json":"${picture}","image_edit_details":[{"data":"${long}"}]}],"usage":{"cost":0.03}}`;
+        const reply = await unpackReply(stream(text, step));
+        expect(new Uint8Array(await reply.picture.arrayBuffer())).toEqual(bytes);
+        expect(reply.cost).toBe(0.03);
+        expect(reply.text.length).toBeLessThan(5000);
+        expect(() => JSON.parse(reply.text)).not.toThrow();
+      }
+    },
+  );
+
+  it("finds the end of a text whose escapes are cut in two", async () => {
+    const text = `{"a\\"b":"\\\\","c":"\\\\\\"","data":[{"b64_json":"${bytes.toBase64()}"}]}`;
+    const reply = await unpackReply(stream(text, 1));
+    expect(reply.picture.size).toBe(bytes.length);
+    expect(JSON.parse(reply.text)).toMatchObject({ 'a"b': "\\", c: '\\"' });
+  });
+
   it("takes the first picture of several", async () => {
     const text = `{"data":[{"b64_json":"${bytes.toBase64()}"},{"b64_json":"AAAA"}]}`;
     const { picture, cost } = await unpackReply(stream(text, 500));
@@ -38,7 +61,11 @@ describe("unpacking a streamed reply", () => {
   it("stops at the size limit, and refuses a reply that breaks off", async () => {
     const text = `{"data":[{"b64_json":"${bytes.toBase64()}"}]}`;
     await expect(unpackReply(stream(text, 100), 1000)).rejects.toMatchObject({ code: "too_large" });
-    await expect(unpackReply(stream(text.slice(0, 3000), 100))).rejects.toMatchObject({ code: "bad_reply" });
-    await expect(unpackReply(stream("x".repeat(300_000), 1000))).rejects.toMatchObject({ code: "bad_reply" });
+    await expect(unpackReply(stream(text.slice(0, 3000), 100))).rejects.toMatchObject({
+      problem: "broken_off",
+    });
+    await expect(unpackReply(stream("x".repeat(300_000), 1000))).rejects.toMatchObject({
+      problem: "too_long",
+    });
   });
 });

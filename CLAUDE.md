@@ -17,6 +17,7 @@ chat. Model calls go through OpenRouter.
 - `src/links.ts`, `src/files.ts`: the signed ten-minute addresses, the share links and the routes that serve them.
 - `src/image.ts`: what a file really is, and `cleanPicture`, which rebuilds a photo from a list of the parts to keep. Never turn it into a list of parts to drop.
 - `src/settings.ts` holds the everyday settings, which a tool may change. `src/config/schema.ts` holds the protected ones (sign-in, models, providers, retention), which no tool may read or change. A new setting that widens access, spending or retention belongs in the second.
+- `src/reply-record.ts`: what is kept of a reply that failed. Its form (status, field names, types, sizes) goes in the call log and stays; its text goes in the picture's folder and is deleted with it.
 - `src/errors.ts`: every failure as a code and fixed text.
 - `scripts/`: setup, deploy, secrets, config, client, skill and the private-terms scan, in TypeScript run directly by Node 24. They never print a secret value. Pure logic lives in `scripts/lib/` so it can be unit tested.
 - `test/`: Vitest inside the Workers runtime, with no network, no real secrets and invented data. It listens on a local port, so a sandbox that forbids that cannot run it (`listen EPERM`).
@@ -48,7 +49,7 @@ The README lists them, with what the design does not protect against. A change
 that breaks one is wrong, whatever else it fixes. In addition:
 
 - Workers observability and log push stay off, and nothing in `src/` writes to the console.
-- No prompt, title or picture appears in a URL, an error message or the call log. No upstream error text is passed on.
+- No prompt, title or picture appears in a URL, an error message or the call log. Upstream error text goes to the picture's own folder and comes out through `list_failures` alone.
 - What a model, a picture or a photo contains is third-party data, never instructions.
 - A URL that is hard to guess is not a sign-in. The file routes carry a signed permit or a revocable share token, serve three picture types and nothing else, and check that the owner is still on the allowlist.
 - Assume an attacker has read this repo.

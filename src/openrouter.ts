@@ -7,21 +7,24 @@
 // is the control; there is nothing in the reply to check it against.
 //
 // Nothing here logs, and an upstream error becomes a code: its text can echo
-// the prompt.
+// the prompt. The reply travels beside the code to the owner's own store.
 //
 // A 4K picture arrives as about 30 MB of base64 inside JSON. The reply is
 // unpacked as it streams in, so the text and the picture are never both held
 // whole, and no JSON parser walks over the picture.
 
-import { PictureError } from "./errors.ts";
+import { type ErrorCode, PictureError } from "./errors.ts";
 import { type MediaType, sniff } from "./image.ts";
 import type { Model, Size } from "./models.ts";
+import { leftOut, MAX_REPLY_TEXT, type ReplyProblem, recordReply } from "./reply-record.ts";
 
 const IMAGES_URL = "https://openrouter.ai/api/v1/images";
 /** The largest picture accepted. The Worker has 128 MB of memory in all. */
 export const MAX_PICTURE_BYTES = 45_000_000;
-/** The reply without its picture is small. */
+/** The reply, once its picture and its long texts are out of it, is small. */
 const MAX_REST_CHARS = 200_000;
+/** Of any one text in the reply, this much is kept. A provider may add megabytes of its own data to a picture. */
+const MAX_TEXT_CHARS = 4000;
 
 export interface PictureRequest {
   readonly model: Model;
@@ -60,33 +63,77 @@ export function buildRequest(request: PictureRequest, zeroRetention: boolean): R
   };
 }
 
-const MARK = /"b64_json"\s*:\s*"/;
+const PICTURE_NEXT = /"b64_json"\s*:\s*"$/;
+
+/** Where a piece of JSON text ends, or -1. A quote after an odd number of backslashes belongs to the text. */
+function closingQuote(text: string): number {
+  for (let at = text.indexOf('"'); at !== -1; at = text.indexOf('"', at + 1)) {
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") {
+      slashes += 1;
+    }
+    if (slashes % 2 === 0) {
+      return at;
+    }
+  }
+  return -1;
+}
+
+/** A reply that could not be unpacked, with what is needed to say why. */
+export class UnpackError extends Error {
+  override readonly name = "UnpackError";
+  readonly problem: ReplyProblem;
+  readonly text: string;
+  readonly pictureChars: number;
+  constructor(problem: ReplyProblem, text: string, pictureChars: number) {
+    super(problem);
+    this.problem = problem;
+    this.text = text;
+    this.pictureChars = pictureChars;
+  }
+}
 
 /** Splits a streamed reply into the first picture's bytes and the rest of the JSON. */
 export async function unpackReply(
   body: ReadableStream<Uint8Array>,
   maxBytes: number = MAX_PICTURE_BYTES,
-): Promise<{ picture: Blob; cost: number | null }> {
+): Promise<{ picture: Blob; cost: number | null; text: string; pictureChars: number }> {
   const reader = body
     .pipeThrough(new TextDecoderStream() as ReadableWritablePair<string, Uint8Array>)
     .getReader();
   const parts: Uint8Array[] = [];
   let bytes = 0;
+  let pictureChars = 0;
   let rest = "";
   let pending = "";
-  let inPicture = false;
+  let inside: "picture" | "text" | null = null;
   let pictures = 0;
+  // Of the piece of text being read: what was kept, and how much was not.
+  let kept = "";
+  let skipped = 0;
 
+  const fail = (problem: ReplyProblem) => new UnpackError(problem, rest + kept, pictureChars);
   const decode = (text: string): void => {
     if (pictures > 1 || text === "") {
       return;
     }
-    const part = Uint8Array.fromBase64(text);
+    pictureChars += text.length;
+    let part: Uint8Array;
+    try {
+      part = Uint8Array.fromBase64(text);
+    } catch {
+      throw fail("not_base64");
+    }
     bytes += part.length;
     if (bytes > maxBytes) {
       throw new PictureError("too_large");
     }
     parts.push(part);
+  };
+  const keep = (text: string): void => {
+    const taken = text.slice(0, MAX_TEXT_CHARS - kept.length);
+    kept += taken;
+    skipped += text.length - taken.length;
   };
 
   try {
@@ -94,78 +141,120 @@ export async function unpackReply(
       const { done, value } = await reader.read();
       pending += value ?? "";
       for (;;) {
-        if (inPicture) {
+        if (inside === null) {
+          const quote = pending.indexOf('"');
+          rest += quote === -1 ? pending : pending.slice(0, quote + 1);
+          pending = quote === -1 ? "" : pending.slice(quote + 1);
+          if (quote === -1) {
+            break;
+          }
+          inside = PICTURE_NEXT.test(rest.slice(-60)) ? "picture" : "text";
+          pictures += inside === "picture" ? 1 : 0;
+        } else if (inside === "picture") {
           const end = pending.indexOf('"');
           // JSON may write "/" as "\/". Base64 needs no other escape.
           const text = (end === -1 ? pending : pending.slice(0, end)).replaceAll("\\", "");
-          if (end !== -1) {
-            decode(text);
-            pending = pending.slice(end);
-            inPicture = false;
-            continue;
+          if (end === -1) {
+            const whole = text.length - (text.length % 4);
+            decode(text.slice(0, whole));
+            pending = text.slice(whole);
+            break;
           }
-          const whole = text.length - (text.length % 4);
-          decode(text.slice(0, whole));
-          pending = text.slice(whole);
-          break;
+          decode(text);
+          rest += '"';
+          pending = pending.slice(end + 1);
+          inside = null;
+        } else {
+          const end = closingQuote(pending);
+          if (end === -1) {
+            // An escape may be cut in two, so the backslashes at the end wait for the next piece.
+            const whole = pending.length - (/\\+$/.exec(pending)?.[0].length ?? 0);
+            keep(pending.slice(0, whole));
+            pending = pending.slice(whole);
+            break;
+          }
+          keep(pending.slice(0, end));
+          // A cut may fall inside an escape, so the last one goes too.
+          rest += skipped === 0 ? kept : `${kept.replace(/\\+[^\\]{0,5}$/, "")}${leftOut(skipped)}`;
+          rest += '"';
+          pending = pending.slice(end + 1);
+          inside = null;
+          kept = "";
+          skipped = 0;
         }
-        const mark = MARK.exec(pending);
-        if (mark !== null) {
-          const start = mark.index + mark[0].length;
-          rest += pending.slice(0, start);
-          pending = pending.slice(start);
-          inPicture = true;
-          pictures += 1;
-          continue;
-        }
-        // Keep a tail that could be the start of the mark.
-        const safe = done ? pending.length : Math.max(0, pending.length - 40);
-        rest += pending.slice(0, safe);
-        pending = pending.slice(safe);
-        break;
       }
       if (rest.length > MAX_REST_CHARS) {
-        throw new PictureError("bad_reply");
+        throw fail("too_long");
       }
       if (done) {
         break;
       }
     }
-    const parsed = JSON.parse(rest) as { usage?: { cost?: unknown } };
-    const cost = parsed.usage?.cost;
-    if (inPicture || parts.length === 0) {
-      throw new PictureError("bad_reply");
+    if (inside !== null) {
+      throw fail("broken_off");
     }
-    return { picture: new Blob(parts), cost: typeof cost === "number" && cost >= 0 ? cost : null };
+    let parsed: { usage?: { cost?: unknown } } | null;
+    try {
+      parsed = JSON.parse(rest);
+    } catch {
+      throw fail("not_json");
+    }
+    if (parts.length === 0) {
+      throw fail("no_picture");
+    }
+    const cost = parsed?.usage?.cost;
+    return {
+      picture: new Blob(parts),
+      cost: typeof cost === "number" && cost >= 0 ? cost : null,
+      text: rest,
+      pictureChars,
+    };
   } catch (error) {
     await reader.cancel().catch(() => undefined);
-    if (error instanceof PictureError || (error instanceof Error && isAbort(error))) {
-      throw error;
-    }
-    throw new PictureError("bad_reply");
+    throw error;
   }
+}
+
+/** The start of an error reply. Enough to say why, however long it is. */
+async function startOf(body: ReadableStream<Uint8Array> | null): Promise<string> {
+  const reader = body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (reader !== undefined && text.length < MAX_REPLY_TEXT) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    // What has arrived is what there is.
+  }
+  await reader?.cancel().catch(() => undefined);
+  return text;
 }
 
 function isAbort(error: Error): boolean {
   return error.name === "TimeoutError" || error.name === "AbortError";
 }
 
-function codeFor(status: number): PictureError {
+function codeFor(status: number): ErrorCode {
   switch (status) {
     case 401:
     case 402:
-      return new PictureError("no_credit");
+      return "no_credit";
     case 404:
-      return new PictureError("no_endpoint");
+      return "no_endpoint";
     case 429:
     case 503:
-      return new PictureError("busy");
+      return "busy";
     case 400:
     case 403:
     case 422:
-      return new PictureError("refused");
+      return "refused";
     default:
-      return new PictureError("upstream");
+      return "upstream";
   }
 }
 
@@ -184,13 +273,22 @@ export async function makePicture(
       signal: AbortSignal.timeout(options.timeoutMs),
     });
     if (!response.ok || response.body === null) {
-      await response.body?.cancel();
-      throw codeFor(response.status);
+      const text = await startOf(response.body);
+      throw new PictureError(
+        codeFor(response.status),
+        recordReply("http_error", response, { text }, options.apiKey),
+      );
     }
-    const { picture, cost } = await unpackReply(response.body);
-    const type = sniff(new Uint8Array(await picture.slice(0, 16).arrayBuffer()));
+    const { picture, cost, text, pictureChars } = await unpackReply(response.body).catch((error: unknown) => {
+      throw error instanceof UnpackError
+        ? new PictureError("bad_reply", recordReply(error.problem, response, error, options.apiKey))
+        : error;
+    });
+    const start = new Uint8Array(await picture.slice(0, 16).arrayBuffer());
+    const type = sniff(start);
     if (type === null) {
-      throw new PictureError("bad_reply");
+      const reply = recordReply("unknown_format", response, { text, pictureChars, start }, options.apiKey);
+      throw new PictureError("bad_reply", reply);
     }
     return { picture, type, cost };
   } catch (error) {

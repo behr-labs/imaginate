@@ -5,6 +5,17 @@ connector is affected.
 
 ## Unreleased
 
+Fixed: a picture was thrown away when its provider sent a large amount of its
+own data beside it, as GPT Image does. `gpt-image` is now shown at about
+US$0.05, from what a real one cost, so Claude no longer stops to ask first.
+
+A picture that fails now leaves a record. The call log keeps the form of the
+provider's reply (status, field names, sizes, never its words), and the reply's
+text without the picture is kept in the private bucket until the failed picture
+is cleared, within two days. The new tool `list_failures` shows both.
+
+Skill: upload it again. Connector: deploy again, nothing to redo in claude.ai.
+
 Added `gpt-image`, OpenAI's GPT Image 2.6 Sunburst. It is off until the
 configuration file names it in the new setting `allow_safety_retention`,
 because OpenAI may keep prompts and pictures for its own safety checks.

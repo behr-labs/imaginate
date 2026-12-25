@@ -3,6 +3,8 @@
 // No message carries a prompt, a title, a picture or an upstream error's text,
 // which can echo the input.
 
+import type { FailedReply } from "./reply-record.ts";
+
 export const MESSAGES = {
   not_found: "There is no such picture. It may have been deleted. Use list_pictures to see what there is.",
   not_ready: "That picture is not finished, or it failed. Use look_at_picture to see its state.",
@@ -28,7 +30,8 @@ export const MESSAGES = {
   no_credit: "OpenRouter refused the key or it has run out of credit. Whoever runs the server must fix it.",
   busy: "The model's provider is busy. Nothing was made. Try again in a minute.",
   upstream: "The model's provider failed. Nothing was made.",
-  bad_reply: "The provider's reply held no usable picture.",
+  bad_reply:
+    "The provider's reply held no usable picture. It may still have been charged. list_failures says what came back.",
   too_large: "The picture was larger than this server accepts.",
   timeout: "The model did not finish in time. It may still have been charged.",
   lost: "The job was stopped by the platform. It was not tried again, so that it is never paid for twice.",
@@ -45,9 +48,12 @@ export type ErrorCode = keyof typeof MESSAGES;
 export class PictureError extends Error {
   override readonly name = "PictureError";
   readonly code: ErrorCode;
-  constructor(code: ErrorCode) {
+  /** What the provider sent, for the store. It never goes into a message. */
+  readonly reply: FailedReply | null;
+  constructor(code: ErrorCode, reply: FailedReply | null = null) {
     super(MESSAGES[code]);
     this.code = code;
+    this.reply = reply;
   }
 }
 

@@ -250,13 +250,18 @@ export async function rpc(
   return { response, message };
 }
 
-/** Gives a test an empty index, built from the real migration file. */
+/** Gives a test an empty index, built from the real migration files. */
 export async function migrate(db: D1Database): Promise<void> {
   for (const table of ["pictures", "shares", "settings", "reference_sets", "calls"]) {
     await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
-  const { default: sql } = await import("../migrations/0001_index.sql?raw");
-  const statements = sql
+  const files = [
+    await import("../migrations/0001_index.sql?raw"),
+    await import("../migrations/0002_failed_replies.sql?raw"),
+  ];
+  const statements = files
+    .map((file) => file.default)
+    .join("\n")
     .split("\n")
     .filter((line) => !line.trim().startsWith("--"))
     .join("\n")

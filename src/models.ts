@@ -121,9 +121,9 @@ export const BUILT_IN_MODELS: Readonly<Record<string, Model>> = {
     transparent: true,
     quality: "high",
     keeps_for_safety: true,
-    // OpenAI charges by the token and publishes no price for a picture. This is a guess, set above the default
-    // limit for asking first; once a picture has been made here, the most one has cost is used instead.
-    usd: { any: 0.3 },
+    // OpenAI charges by the token. A plain square picture cost US$0.03 in December 2026; an edit with
+    // reference pictures costs more.
+    usd: { any: 0.05 },
   },
 };
 
