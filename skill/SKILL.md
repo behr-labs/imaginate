@@ -62,7 +62,7 @@ When the user asks for versions, options or variants, call `make_versions` inste
 - **One model** when the look is settled and the user wants different takes. **Several models** to find a look. Say which you will do, why, and the cost of all of them together.
 - The panel shows them side by side, numbered. Look at each one with `look_at_picture`. Then say in a line or two what sets them apart, what is wrong with any, and which you would take.
 - The user presses "Use this one" in the panel, or tells you the number. Go on from that picture with `edit_picture_id`. If they say they chose one and you do not know which, call `list_pictures`: it is marked `chosen`.
-- Versions are 1K or 2K. For a 4K copy of the chosen one, edit it with `size` 4K and ask for the same picture with nothing changed. It is drawn again, so say that small details may shift. A model with no choice of size cannot do this: use one that has it.
+- Versions are 2K, or 1K when asked, where the model offers sizes. The chosen one can be used as it is: do not draw it again unless the user asks for a change or for 4K. For a 4K copy of the chosen one, edit it with `size` 4K and ask for the same picture with nothing changed. It is drawn again, so say that small details may shift. A model with no choice of size cannot do this: use one that has it.
 
 ## 6. Changes
 

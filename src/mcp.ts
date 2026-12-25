@@ -200,7 +200,9 @@ function buildServer(context: ToolContext, uri: string): McpServer {
         size: z
           .enum(VERSION_SIZES)
           .optional()
-          .describe("Left out: the user's default, but never 4K. Make the chosen one in 4K afterwards."),
+          .describe(
+            "Left out: 2K, large enough to use as it is. 1K only when the user asks for it. For 4K, edit the chosen one afterwards.",
+          ),
         ...picture,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },

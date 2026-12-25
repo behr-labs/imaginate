@@ -184,7 +184,8 @@ async function mayStart(
   plans: readonly Plan[],
   confirmed: boolean | undefined,
 ): Promise<void> {
-  const total = plans.reduce((sum, { likely }) => sum + (likely ?? 0), 0);
+  // Rounded as it is quoted: 3 x 0.05 must not count as more than 0.15.
+  const total = Number(plans.reduce((sum, { likely }) => sum + (likely ?? 0), 0).toFixed(3));
   // Several at a price nobody knows is a question for the user as well.
   const unknown = plans.length > 1 && plans.some(({ likely }) => likely === null);
   if (confirmed !== true && (settings.always_ask || unknown || total > settings.confirm_over_usd)) {
@@ -239,10 +240,8 @@ export async function makeVersions(context: ToolContext, input: VersionsInput) {
     throw new PictureError("too_many_versions");
   }
   const saved = await context.store.settings();
-  const settings: Settings = {
-    ...saved,
-    default_size: saved.default_size === "4K" ? "2K" : saved.default_size,
-  };
+  // Large enough to use as it is, so that the one chosen need not be drawn again.
+  const settings: Settings = { ...saved, default_size: "2K" };
   const available = models(context);
   const keys = input.models ?? [defaultModel(available, settings.default_model)];
   const plans: Plan[] = [];

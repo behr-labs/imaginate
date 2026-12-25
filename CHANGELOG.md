@@ -8,8 +8,9 @@ connector is affected.
 Added `make_versions`: two to four versions of a picture at the same time, from
 one model or shared out among several. The panel shows them side by side, and
 "Use this one" tells Claude which to go on from. The cost limit counts all of
-them together. `max_running` is now 4 unless the configuration file says
-otherwise.
+them together. They are made in 2K where the model offers sizes, so the one
+chosen can be used as it is. `max_running` is now 4 unless the configuration
+file says otherwise.
 
 Skill: upload it again. Connector: deploy again, nothing to redo in claude.ai,
 but open a new chat to see the new tool.

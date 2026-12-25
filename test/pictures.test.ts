@@ -613,7 +613,7 @@ describe("several versions", () => {
 
   it("makes them together, one job and one call each, and shows them in order", async () => {
     const { value } = await ask();
-    expect(value).toMatchObject({ likely_usd: 0.12 });
+    expect(value).toMatchObject({ likely_usd: 0.2 });
     const made = ids(value);
     expect(new Set(made).size).toBe(4);
     expect(started.map((job) => job.id).sort()).toEqual([...made].sort());
@@ -636,14 +636,22 @@ describe("several versions", () => {
     expect(made[0]?.model).not.toBe(made[1]?.model);
   });
 
-  it("never makes them in 4K, even when that is the user's usual size", async () => {
-    await tool("change_settings", { default_size: "4K" });
-    expect((await ask({ versions: 2 })).value).toMatchObject({ versions: [{ size: "2K" }, { size: "2K" }] });
-    expect((await ask({ versions: 2, size: "4K" })).value.versions).toBeUndefined();
-  });
+  it.each(["1K", "4K"])(
+    "makes them in 2K when the user's usual size is %s, and never in 4K",
+    async (usual) => {
+      await tool("change_settings", { default_size: usual });
+      expect((await ask({ versions: 2 })).value).toMatchObject({
+        versions: [{ size: "2K" }, { size: "2K" }],
+      });
+      expect((await ask({ versions: 2, size: "1K" })).value).toMatchObject({
+        versions: [{ size: "1K" }, { size: "1K" }],
+      });
+      expect((await ask({ versions: 2, size: "4K" })).value.versions).toBeUndefined();
+    },
+  );
 
   it("counts the cost of all of them against the user's limit", async () => {
-    await tool("change_settings", { confirm_over_usd: 0.1 });
+    await tool("change_settings", { confirm_over_usd: 0.15 });
     expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
     expect((await ask({ versions: 3 })).isError).toBe(false);
     await env.DB.prepare("DELETE FROM pictures").run();
@@ -682,7 +690,7 @@ describe("several versions", () => {
     const { value, isError } = await ask();
     expect(isError).toBe(false);
     expect((value.versions as Json[]).filter((one) => one.error === "start_failed")).toHaveLength(1);
-    expect(value.likely_usd).toBe(0.09);
+    expect(value.likely_usd).toBe(0.15);
   });
 
   it("asks first when nobody knows the price, and refuses a model that makes only 4K", async () => {
