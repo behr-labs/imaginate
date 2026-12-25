@@ -12,6 +12,9 @@ import type { UserConfig } from "./config/schema.ts";
 export const SIZES = ["1K", "2K", "4K"] as const;
 export type Size = (typeof SIZES)[number];
 
+export const QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Quality = (typeof QUALITIES)[number];
+
 export interface Model {
   /** OpenRouter's name for the model. */
   readonly id: string;
@@ -25,6 +28,13 @@ export interface Model {
   readonly ratios: readonly string[];
   readonly max_references: number;
   readonly transparent: boolean;
+  /** Sent as it is, for a model that is asked for a quality instead of a size. */
+  readonly quality?: Quality | undefined;
+  /**
+   * True when OpenRouter has no zero-retention endpoint for it. It is then left
+   * out until the deployer names it in `allow_safety_retention`.
+   */
+  readonly keeps_for_safety?: boolean;
   /** Rough US dollars for one picture. `any` is for a model that takes no size. */
   readonly usd: Readonly<Partial<Record<Size | "any", number>>>;
 }
@@ -75,7 +85,8 @@ export const BUILT_IN_MODELS: Readonly<Record<string, Model>> = {
     id: "microsoft/mai-image-2.7",
     provider: "azure",
     name: "Microsoft MAI-Image-2.7",
-    good_for: "a second try from another lab, when Google's result is wrong or refused, or to compare",
+    good_for:
+      "new pictures from a description, photos and illustration; a strong second try from another lab",
     weak_at: "size, which it does not let you choose; more than five reference pictures",
     sizes: [],
     ratios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"],
@@ -83,7 +94,43 @@ export const BUILT_IN_MODELS: Readonly<Record<string, Model>> = {
     transparent: true,
     usd: { any: 0.05 },
   },
+  "gpt-image": {
+    id: "openai/gpt-image-2.6-sunburst",
+    provider: "openai",
+    name: "OpenAI GPT Image 2.6 Sunburst",
+    good_for:
+      "the best result when quality matters most: demanding new pictures, exact edits, complicated briefs",
+    weak_at: "size, which it does not let you choose, so not for 4K or large print; it costs more",
+    sizes: [],
+    ratios: [
+      "1:1",
+      "16:9",
+      "9:16",
+      "4:3",
+      "3:4",
+      "3:2",
+      "2:3",
+      "4:5",
+      "5:4",
+      "21:9",
+      "2:1",
+      "1:2",
+      "3:1",
+      "1:3",
+    ],
+    max_references: 14,
+    transparent: true,
+    quality: "high",
+    keeps_for_safety: true,
+    // OpenAI charges by the token and publishes no price for a picture: a guess, on the high side.
+    usd: { any: 0.2 },
+  },
 };
+
+/** Whether a call to this model must ask for an endpoint that keeps nothing. */
+export function zeroRetention(config: UserConfig, key: string): boolean {
+  return config.require_zero_retention && !config.allow_safety_retention.includes(key);
+}
 
 /** The models this deployment allows, by the short key that callers use. */
 export function allowedModels(config: UserConfig): ReadonlyMap<string, Model> {
@@ -92,7 +139,7 @@ export function allowedModels(config: UserConfig): ReadonlyMap<string, Model> {
   const allowed = new Map<string, Model>();
   for (const key of keys) {
     const model = Object.hasOwn(known, key) ? known[key] : undefined;
-    if (model !== undefined) {
+    if (model !== undefined && !(model.keeps_for_safety === true && zeroRetention(config, key))) {
       allowed.set(key, model);
     }
   }

@@ -6,7 +6,7 @@ import { type ErrorCode, messageFor, PictureError } from "./errors.ts";
 import { cleanPicture } from "./image.ts";
 import { smallCopy } from "./job.ts";
 import { newShareToken, PANEL_LINK_MS, type Permit, shareHash, signPermit } from "./links.ts";
-import { allowedModels, estimate, type Model, type Size } from "./models.ts";
+import { allowedModels, estimate, type Model, type Size, zeroRetention } from "./models.ts";
 import { applyPatch, MAX_PRESETS, type settingsPatch } from "./settings.ts";
 import { allPresets, type Picture, type Reference, type Store } from "./store.ts";
 
@@ -66,6 +66,11 @@ export async function guide(context: ToolContext) {
       shapes: model.ratios,
       max_references: model.max_references,
       transparent_background: model.transparent,
+      ...(zeroRetention(context.config, key)
+        ? {}
+        : {
+            provider_may_keep: "The provider may keep the prompt and pictures for a time, for safety checks.",
+          }),
       likely_usd: model.usd,
       measured_here: averages
         .filter((row) => row.model === key)

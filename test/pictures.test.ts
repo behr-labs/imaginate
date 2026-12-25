@@ -116,6 +116,34 @@ describe("making a picture", () => {
     expect(look.content.map((part) => part.type)).toEqual(["image", "text"]);
   });
 
+  it("drops zero retention for an allowed exception only, and keeps every other rule", async () => {
+    expect(
+      (await tool("make_picture", { prompt: PROMPT, title: "Heron", model: "gpt-image" })).value.error,
+    ).toBe("unknown_model");
+    world.env = {
+      ...world.env,
+      USER_CONFIG: JSON.stringify({
+        allowed_github_ids: [ALLOWED_ID],
+        allow_safety_retention: ["gpt-image"],
+      }),
+    };
+    await made({ model: "gpt-image", ratio: "16:9" });
+    expect(sent()).toEqual({
+      model: "openai/gpt-image-2.6-sunburst",
+      prompt: PROMPT,
+      n: 1,
+      quality: "high",
+      aspect_ratio: "16:9",
+      provider: { only: ["openai"], order: ["openai"], allow_fallbacks: false, data_collection: "deny" },
+    });
+    await made({ model: "mai" });
+    expect(sent().provider).toMatchObject({ zdr: true });
+    const { models } = (await tool("picture_guide")).value as { models: Json[] };
+    expect(models.filter((model) => "provider_may_keep" in model).map((model) => model.model)).toEqual([
+      "gpt-image",
+    ]);
+  });
+
   it("pins one provider, refuses fallbacks and data collection, and asks for zero retention", async () => {
     await made({ size: "2K", ratio: "16:9", transparent: true });
     expect(sent()).toEqual({
@@ -442,6 +470,7 @@ describe("settings, sets and the guide", () => {
       { allowed_github_ids: [1] },
       { allowed_models: ["x"] },
       { require_zero_retention: false },
+      { allow_safety_retention: ["gpt-image"] },
       { auto_delete_days: 1 },
     ]) {
       expect((await tool("change_settings", args)).isError).toBe(true);

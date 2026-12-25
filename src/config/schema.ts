@@ -26,6 +26,7 @@ const model = z.strictObject({
     .max(20),
   max_references: z.number().int().min(0).max(14).default(0),
   transparent: z.boolean().default(false),
+  quality: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   usd: z
     .strictObject({ "1K": usd, "2K": usd, "4K": usd, any: usd })
     .partial()
@@ -42,6 +43,10 @@ export const userConfigSchema = z.strictObject({
   // True asks OpenRouter for an endpoint that keeps nothing. False still
   // denies data collection and still pins the provider.
   require_zero_retention: z.boolean().default(true),
+  // The exceptions, by model key: the zero-retention rule is not asked for on
+  // these, so their provider may keep prompts and pictures for its own safety
+  // checks. Data collection is still denied, and the provider still pinned.
+  allow_safety_retention: z.array(key).max(30).default([]),
   max_running: z.number().int().min(1).max(10).default(3),
   timeout_s: z.number().int().min(30).max(600).default(300),
 });
