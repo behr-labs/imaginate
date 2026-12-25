@@ -127,7 +127,8 @@ describe("making a picture", () => {
         allow_safety_retention: ["gpt-image"],
       }),
     };
-    // Its price is a guess above the limit, so the first one is asked about. Then the real cost decides.
+    // Over the limit by the figure in the model table, so the first one is asked about. Then the real cost decides.
+    await tool("change_settings", { confirm_over_usd: 0.04 });
     const first = { prompt: PROMPT, title: "Heron", model: "gpt-image" };
     expect((await tool("make_picture", first)).value.error).toBe("needs_confirmation");
     // A reported cost of nothing does not switch the question off.
@@ -145,7 +146,7 @@ describe("making a picture", () => {
       aspect_ratio: "16:9",
       provider: { only: ["openai"], order: ["openai"], allow_fallbacks: false, data_collection: "deny" },
     });
-    await made({ model: "mai" });
+    await made({ model: "mai", confirmed: true });
     expect(sent().provider).toMatchObject({ zdr: true });
     const { models } = (await tool("picture_guide")).value as { models: Json[] };
     expect(models.filter((model) => "provider_may_keep" in model).map((model) => model.model)).toEqual([
@@ -218,6 +219,53 @@ describe("making a picture", () => {
     expect(result.value.error).toBe(code);
     expect(JSON.stringify(result.content)).not.toContain("heron");
     expect(world.outbound.filter((entry) => entry.url.includes("openrouter"))).toHaveLength(1);
+  });
+
+  it("keeps the form of a failed reply for good, and its words only with the picture", async () => {
+    world.modelReply = () =>
+      Response.json(
+        { error: { message: "no copper heron, test-model-key", code: 400, "a heron": [] } },
+        { status: 400 },
+      );
+    const id = await made();
+    const form = {
+      problem: "http_error",
+      status: 400,
+      content_type: "application/json",
+      fields: ["error.message: string (22)", "error.code: number", "error.?: empty list"],
+    };
+    const one = (await tool("list_failures", { picture_id: id })).value;
+    expect(one).toMatchObject({ failures: [{ picture_id: id, error: "refused", reply_form: form }] });
+    expect(one.provider_reply).toContain("no copper heron, [key]");
+
+    const listed = await tool("list_failures");
+    expect(listed.value.failures).toHaveLength(1);
+    expect(JSON.stringify(listed.content)).not.toContain("heron");
+    expect(await new Store(world.env, String(OTHER_ID)).replyText(id)).toBeNull();
+    expect(await new Store(world.env, String(OTHER_ID)).failures(10)).toEqual([]);
+
+    await tool("delete_picture", { picture_id: id });
+    const later = (await tool("list_failures", { picture_id: id })).value;
+    expect(later).toMatchObject({ failures: [{ reply_form: form }] });
+    expect(later).not.toHaveProperty("provider_reply");
+    expect((await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` })).objects).toEqual([]);
+  });
+
+  it.each([
+    [() => new Response("<html>"), "not_json", null],
+    [() => Response.json({ data: [{ url: "x" }] }), "no_picture", null],
+    [() => Response.json({ data: [{ b64_json: "a-_b" }] }), "not_base64", null],
+    [() => Response.json({ data: [{ b64_json: btoa("I cannot draw a heron") }] }), "unknown_format", "text"],
+    [
+      () => Response.json({ data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }] }),
+      "unknown_format",
+      "474946383961010001008000",
+    ],
+  ])("says what was wrong with a reply that held no picture (%#)", async (answer, problem, start) => {
+    world.modelReply = answer;
+    const id = await made();
+    const { failures } = (await tool("list_failures", { picture_id: id })).value as { failures: Json[] };
+    expect(failures).toMatchObject([{ error: "bad_reply", reply_form: { problem, picture_start: start } }]);
   });
 
   it("keeps the earlier picture when it is edited, and sends it first", async () => {
@@ -509,7 +557,7 @@ describe("settings, sets and the guide", () => {
     const id = await made();
     const prefix = `${ALLOWED_ID}/${id}/`;
     await worker.scheduled({} as ScheduledController, world.env);
-    expect((await env.PICTURES.list({ prefix })).objects).toHaveLength(1);
+    expect((await env.PICTURES.list({ prefix })).objects).toHaveLength(2);
     await env.DB.prepare("UPDATE pictures SET created_at = 1 WHERE id = ?").bind(id).run();
     await worker.scheduled({} as ScheduledController, world.env);
     expect((await env.PICTURES.list({ prefix })).objects).toEqual([]);

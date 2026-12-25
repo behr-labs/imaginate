@@ -13,6 +13,8 @@ Making a picture:
 4. Call make_picture. It returns at once and the panel shows progress. Then call look_at_picture with the picture_id, again if it is still being made.
 5. Look at the result before you call it finished: exact words, hands and faces, anything asked for that is missing. Say plainly what is wrong, if anything, and what it really cost. Do not make another one unless the user asks.
 
+If a picture failed and the message does not say why, call list_failures with its picture_id and tell the user what it shows.
+
 Editing: pass edit_picture_id and describe only the change. Say what must stay the same when it matters. The earlier picture is kept.
 
 Reference pictures: give each one a single role: object (reproduce this exact thing), person (keep this likeness) or style (borrow the look only). A reference set is a named group that is used again by name.

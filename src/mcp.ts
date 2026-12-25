@@ -1,7 +1,8 @@
 // The MCP endpoint: one stateless server per request and no session.
 //
 // A tool failure is returned as a result with a code and fixed text. It never
-// carries a prompt, a title or an upstream error's text.
+// carries a prompt, a title or an upstream error's text. list_failures is the
+// one tool that gives a provider's own words, and only to their owner.
 //
 // The panel (panel.html) is an MCP App. Clients keep a panel by its address,
 // so the address carries a digest of the panel's contents: a release with a
@@ -20,6 +21,7 @@ import { ROLES } from "./store.ts";
 import {
   changeSettings,
   deleteSet,
+  failures,
   guide,
   list,
   look,
@@ -215,6 +217,21 @@ function buildServer(context: ToolContext, uri: string): McpServer {
       annotations: READ,
     },
     (input) => guarded(async () => answer(await list(context, input))),
+  );
+
+  server.registerTool(
+    "list_failures",
+    {
+      title: "List failures",
+      description:
+        "Why pictures failed, newest first: the error and the form of the provider's reply. With a picture_id, also the reply's own text, which is kept for a day or two. Use it when a picture failed and the message does not say why, or to see what goes wrong often.",
+      inputSchema: z.strictObject({
+        picture_id: pictureId.optional(),
+        limit: z.number().int().min(1).max(50).default(10),
+      }),
+      annotations: READ,
+    },
+    (input) => guarded(async () => answer(await failures(context, input))),
   );
 
   server.registerTool(

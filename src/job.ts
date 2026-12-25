@@ -156,7 +156,8 @@ export async function runJob(
       throw new PictureError("storage");
     }
   } catch (error) {
-    await store.failed(id, error instanceof PictureError ? error.code : "upstream");
+    const known = error instanceof PictureError ? error : new PictureError("upstream");
+    await store.failed(id, known.code, known.reply);
   }
 }
 

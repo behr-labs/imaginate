@@ -6,6 +6,7 @@
 
 import { PictureError } from "./errors.ts";
 import type { MediaType } from "./image.ts";
+import type { FailedReply, ReplyForm } from "./reply-record.ts";
 import { BUILT_IN_PRESETS, readSettings, type Settings } from "./settings.ts";
 
 export interface Picture {
@@ -45,13 +46,23 @@ export interface Reference {
   readonly note?: string | undefined;
 }
 
+export interface Failure {
+  readonly picture_id: string;
+  readonly model: string;
+  readonly size: string | null;
+  readonly error: string;
+  readonly reply: ReplyForm | null;
+  readonly created_at: number;
+}
+
 /** A job that has not ended by now never will: the platform gives one 15 minutes. */
 export const LOST_AFTER_MS = 16 * 60_000;
 /** An upload nobody used, and a picture that failed: its prompt is removed too, since no list shows it. */
 const ABANDONED_AFTER_MS = 24 * 3_600_000;
 export const MAX_SETS = 50;
 
-type File = "full" | "small" | "spec";
+const FILES = ["full", "small", "spec", "reply"] as const;
+type File = (typeof FILES)[number];
 
 export class Store {
   readonly #db: D1Database;
@@ -183,9 +194,9 @@ export class Store {
     return (changed?.meta.changes ?? 0) > 0;
   }
 
-  async failed(id: string, code: string): Promise<void> {
+  async failed(id: string, code: string, reply: FailedReply | null = null): Promise<void> {
     const now = Date.now();
-    await this.#db.batch([
+    const [changed] = await this.#db.batch([
       this.#db
         .prepare(
           "UPDATE pictures SET status = 'failed', error = ?, ended_at = ? WHERE owner = ? AND id = ? AND status = 'working'",
@@ -193,10 +204,38 @@ export class Store {
         .bind(code, now, this.owner, id),
       this.#db
         .prepare(
-          "UPDATE calls SET status = 'failed', error = ?, latency_ms = ? - created_at WHERE owner = ? AND picture_id = ? AND status = 'working'",
+          "UPDATE calls SET status = 'failed', error = ?, reply = ?, latency_ms = ? - created_at WHERE owner = ? AND picture_id = ? AND status = 'working'",
         )
-        .bind(code, now, this.owner, id),
+        .bind(code, reply === null ? null : JSON.stringify(reply.form), now, this.owner, id),
     ]);
+    // Only beside a picture that is still listed, or nothing would ever delete it.
+    if (reply !== null && (changed?.meta.changes ?? 0) > 0) {
+      await this.#files.put(this.#key(id, "reply"), reply.text);
+      if ((await this.find(id)) === null) {
+        await this.remove([id]);
+      }
+    }
+  }
+
+  /** The calls that failed, newest first. They are listed after their pictures are gone. */
+  async failures(limit: number, id: string | null = null): Promise<Failure[]> {
+    const { results } = await this.#db
+      .prepare(
+        "SELECT picture_id, model, size, error, reply, created_at FROM calls " +
+          "WHERE owner = ?1 AND status = 'failed' AND (?2 IS NULL OR picture_id = ?2) ORDER BY created_at DESC LIMIT ?3",
+      )
+      .bind(this.owner, id, limit)
+      .all<Omit<Failure, "reply"> & { reply: string | null }>();
+    return results.map((row) => ({
+      ...row,
+      reply: row.reply === null ? null : (JSON.parse(row.reply) as ReplyForm),
+    }));
+  }
+
+  /** The words of a reply that failed, or null when there are none or they have been deleted. */
+  async replyText(id: string): Promise<string | null> {
+    const file = await this.#files.get(this.#key(id, "reply"));
+    return file === null ? null : await file.text();
   }
 
   // ---- Files ----
@@ -228,9 +267,7 @@ export class Store {
   async remove(ids: readonly string[]): Promise<void> {
     for (let at = 0; at < ids.length; at += 25) {
       const some = ids.slice(at, at + 25);
-      await this.#files.delete(
-        some.flatMap((id) => (["full", "small", "spec"] as const).map((file) => this.#key(id, file))),
-      );
+      await this.#files.delete(some.flatMap((id) => FILES.map((file) => this.#key(id, file))));
       await this.#db.batch(
         some.flatMap((id) => [
           this.#db.prepare("DELETE FROM shares WHERE owner = ? AND picture_id = ?").bind(this.owner, id),

@@ -26,6 +26,7 @@ their own copy: there is no shared service.
 | `look_at_picture`                            | Lets Claude see a picture, to check it.                                                |
 | `show_picture`                               | Puts an earlier picture back in the chat.                                              |
 | `list_pictures`                              | Finds earlier pictures and photos by title and date.                                   |
+| `list_failures`                              | Says why pictures failed, and what the provider sent back.                             |
 | `delete_picture`                             | Deletes one for good, with its prompt and links.                                       |
 | `share_picture`, `stop_sharing`              | Makes a link to one picture, and switches its links off.                               |
 | `add_photos`                                 | Opens the panel for your own photos.                                                   |
@@ -54,9 +55,9 @@ configuration. A model that is not on the list cannot be called, whatever a
 chat asks for.
 
 A picture from the first three costs roughly US$0.03 to US$0.11 at December 2026
-prices. OpenAI charges by the token and publishes no price for a picture, so the
-US$0.30 shown for `gpt-image` is a guess, set so that Claude asks first. After
-your first picture with it, the most one has cost you is used instead. The panel shows what each one really cost.
+prices. OpenAI charges by the token and publishes no price for a picture: a plain
+square one with `gpt-image` cost US$0.03, and an edit with reference pictures
+costs more. The panel shows what each one really cost.
 
 ## Install
 
@@ -89,13 +90,13 @@ the credit limit on your OpenRouter key, so set one.
 
 ## Where things are kept
 
-| What                                                   | Where                                                 | How long                                                                                            |
-| ------------------------------------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Pictures, their prompts, your photos                   | A private R2 bucket in your Cloudflare account        | Until you delete them, or the number of days you set. A picture that failed goes within two days    |
-| Titles, sizes, costs, settings, sets                   | A D1 database in the same account                     | With the picture. A row of call figures stays: ids, model, size, time and cost, with no words in it |
-| Sign-in tokens                                         | A KV namespace, hashed                                | Until they expire                                                                                   |
-| Prompts and chosen reference pictures, sent to a model | OpenRouter and the one provider pinned for that model | Their terms: see below                                                                              |
-| What the chat shows                                    | Claude, under your plan's terms                       | As for any chat                                                                                     |
+| What                                                   | Where                                                 | How long                                                                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Pictures, their prompts, your photos                   | A private R2 bucket in your Cloudflare account        | Until you delete them, or the number of days you set. A picture that failed goes within two days, with what the provider replied |
+| Titles, sizes, costs, settings, sets                   | A D1 database in the same account                     | With the picture. A row of call figures stays: ids, model, size, time, cost and the form of a failed reply, with no words in it  |
+| Sign-in tokens                                         | A KV namespace, hashed                                | Until they expire                                                                                                                |
+| Prompts and chosen reference pictures, sent to a model | OpenRouter and the one provider pinned for that model | Their terms: see below                                                                                                           |
+| What the chat shows                                    | Claude, under your plan's terms                       | As for any chat                                                                                                                  |
 
 Titles are yours to choose, and Claude writes them: they are in the index as
 plain text, as are the names of your sets and presets.
@@ -117,7 +118,7 @@ Four parties see something:
 4. The bucket has no public address. A picture leaves it only for a signed-in tool call, a signed address that lasts ten minutes, or a share link.
 5. A share link exists only because its owner asked for it, shows one picture, runs out, and can be switched off. Only a digest of it is stored.
 6. A photo is stored only after it has been rebuilt from the parts that draw the picture. A file that cannot be rebuilt is refused and not stored.
-7. No prompt, title, picture or provider's error text is ever written to a log or put in an error message.
+7. No prompt, title, picture or provider's error text is ever written to a log or put in an error message. A failed reply's text is kept only in the private bucket, beside the picture that failed, and only its owner can ask for it.
 8. A model call that was cut off is never repeated by itself, because it may have been charged.
 9. No secret is in the repository, in the Wrangler configuration or in terminal output.
 
