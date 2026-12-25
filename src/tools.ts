@@ -7,8 +7,8 @@ import { cleanPicture } from "./image.ts";
 import { smallCopy } from "./job.ts";
 import { newShareToken, PANEL_LINK_MS, type Permit, shareHash, signPermit } from "./links.ts";
 import { allowedModels, estimate, type Model, type Size, zeroRetention } from "./models.ts";
-import { applyPatch, MAX_PRESETS, type settingsPatch } from "./settings.ts";
-import { allPresets, type Picture, type Reference, type Store } from "./store.ts";
+import { applyPatch, MAX_PRESETS, type Settings, type settingsPatch } from "./settings.ts";
+import { allPresets, type JobSpec, type Picture, type Place, type Reference, type Store } from "./store.ts";
 
 /** The largest photo accepted. The panel sends a copy well under this. */
 export const MAX_PHOTO_BYTES = 12_000_000;
@@ -24,9 +24,8 @@ export interface ToolContext {
   readonly origin: string;
 }
 
-export interface MakeInput {
+interface Wanted {
   readonly prompt: string;
-  readonly title: string;
   readonly model?: string | undefined;
   readonly size?: Size | undefined;
   readonly ratio?: string | undefined;
@@ -34,8 +33,22 @@ export interface MakeInput {
   readonly edit_picture_id?: string | undefined;
   readonly references?: readonly Reference[] | undefined;
   readonly reference_set?: string | undefined;
+}
+
+export interface MakeInput extends Wanted {
+  readonly title: string;
   readonly confirmed?: boolean | undefined;
 }
+
+export interface VersionsInput extends Omit<MakeInput, "model"> {
+  readonly versions: number;
+  readonly models?: readonly string[] | undefined;
+}
+
+/** The most versions made together. */
+export const MAX_VERSIONS = 4;
+/** Versions are for choosing between, so they are never 4K: four of those at once cost too much money and memory. */
+export const VERSION_SIZES = ["1K", "2K"] as const satisfies readonly Size[];
 
 function models(context: ToolContext): ReadonlyMap<string, Model> {
   return allowedModels(context.config);
@@ -87,16 +100,22 @@ export async function guide(context: ToolContext) {
       presets: allPresets(settings),
     },
     reference_sets: Object.fromEntries(sets),
+    max_versions: Math.min(MAX_VERSIONS, context.config.max_running),
     advice:
       "Small lettering needs 2K. Use 4K for print or when asked. 16:9 suits slides and headers, 4:3 documents, " +
       "1:1 icons and posts, 9:16 phones. Only whoever runs the server can change the list of models or who may sign in.",
   };
 }
 
-/** Checks everything that can be checked, then starts the job. Nothing has been spent when this throws. */
-export async function make(context: ToolContext, input: MakeInput) {
+interface Plan {
+  readonly model: Model;
+  readonly spec: JobSpec;
+  readonly likely: number | null;
+}
+
+/** Checks everything that can be checked about one picture. Nothing has been stored or spent when this throws. */
+async function plan(context: ToolContext, settings: Settings, input: Wanted): Promise<Plan> {
   const { store } = context;
-  const settings = await store.settings();
   const available = models(context);
   const key = input.model ?? defaultModel(available, settings.default_model);
   const model = available.get(key);
@@ -143,19 +162,10 @@ export async function make(context: ToolContext, input: MakeInput) {
 
   // The most it has cost here says more than the figure in the model table. A cost of nothing says nothing.
   const measured = (await store.averages()).find((row) => row.model === key && row.size === size);
-  const likely = measured?.highest || estimate(model, size);
-  if (input.confirmed !== true && (settings.always_ask || (likely ?? 0) > settings.confirm_over_usd)) {
-    throw new PictureError("needs_confirmation");
-  }
-  if ((await store.running()) >= context.config.max_running) {
-    throw new PictureError("too_many_running");
-  }
-
-  const id = crypto.randomUUID();
-  await store.begin(
-    id,
-    input.title,
-    {
+  return {
+    model,
+    likely: measured?.highest || estimate(model, size),
+    spec: {
       prompt: input.prompt,
       model: key,
       size,
@@ -164,8 +174,31 @@ export async function make(context: ToolContext, input: MakeInput) {
       edit_of: input.edit_picture_id ?? null,
       references,
     },
-    likely,
-  );
+  };
+}
+
+/** The user's limit and the server's, for everything that one request would start. */
+async function mayStart(
+  context: ToolContext,
+  settings: Settings,
+  plans: readonly Plan[],
+  confirmed: boolean | undefined,
+): Promise<void> {
+  const total = plans.reduce((sum, { likely }) => sum + (likely ?? 0), 0);
+  // Several at a price nobody knows is a question for the user as well.
+  const unknown = plans.length > 1 && plans.some(({ likely }) => likely === null);
+  if (confirmed !== true && (settings.always_ask || unknown || total > settings.confirm_over_usd)) {
+    throw new PictureError("needs_confirmation");
+  }
+  if ((await context.store.running()) + plans.length > context.config.max_running) {
+    throw new PictureError("too_many_running");
+  }
+}
+
+async function launch(context: ToolContext, title: string, { spec, likely }: Plan, place?: Place) {
+  const { store } = context;
+  const id = crypto.randomUUID();
+  await store.begin(id, title, spec, likely, place);
   const { JOBS } = context.env;
   const start = () => JOBS.get(JOBS.idFromName(id)).start(store.owner, id);
   try {
@@ -175,12 +208,83 @@ export async function make(context: ToolContext, input: MakeInput) {
     await store.failed(id, "start_failed");
     throw new PictureError("start_failed");
   }
+  return id;
+}
+
+/** Makes one picture. Nothing has been spent when this throws. */
+export async function make(context: ToolContext, input: MakeInput) {
+  const settings = await context.store.settings();
+  const planned = await plan(context, settings, input);
+  await mayStart(context, settings, [planned], input.confirmed);
   return {
-    picture_id: id,
-    model: model.name,
-    size: size ?? "chosen by the model",
-    likely_usd: likely,
+    picture_id: await launch(context, input.title, planned),
+    model: planned.model.name,
+    size: planned.spec.size ?? "chosen by the model",
+    likely_usd: planned.likely,
     next_step: "The panel shows progress and then the picture. Call look_at_picture with this picture_id.",
+  };
+}
+
+/** What these would cost together, or null when the price of one is not known. */
+function likelyTotal(plans: readonly Plan[]): number | null {
+  const costs = plans.map(({ likely }) => likely);
+  return costs.includes(null)
+    ? null
+    : Number(costs.reduce<number>((sum, one) => sum + (one ?? 0), 0).toFixed(3));
+}
+
+/** Makes several versions of one picture to choose between: from one model, or shared out among several in turn. */
+export async function makeVersions(context: ToolContext, input: VersionsInput) {
+  if (input.versions > context.config.max_running) {
+    throw new PictureError("too_many_versions");
+  }
+  const saved = await context.store.settings();
+  const settings: Settings = {
+    ...saved,
+    default_size: saved.default_size === "4K" ? "2K" : saved.default_size,
+  };
+  const available = models(context);
+  const keys = input.models ?? [defaultModel(available, settings.default_model)];
+  const plans: Plan[] = [];
+  for (let n = 0; n < input.versions; n += 1) {
+    const model = keys[n % keys.length];
+    const earlier = plans[n - keys.length];
+    if (earlier !== undefined) {
+      plans.push(earlier);
+      continue;
+    }
+    // Among several models, a size counts for those that offer a choice.
+    const fixed = keys.length > 1 && model !== undefined && available.get(model)?.sizes.length === 0;
+    const planned = await plan(context, settings, { ...input, model, size: fixed ? undefined : input.size });
+    if (planned.spec.size === "4K") {
+      throw new PictureError("bad_size");
+    }
+    plans.push({ ...planned, spec: { ...planned.spec, small_references: true } });
+  }
+  await mayStart(context, settings, plans, input.confirmed);
+
+  const group = crypto.randomUUID();
+  const started = await Promise.all(
+    plans.map(async (planned, n) => {
+      const version = n + 1;
+      const about = { version, model: planned.model.name, size: planned.spec.size ?? "chosen by the model" };
+      try {
+        const title = `${input.title}, version ${version}`;
+        return { ...about, picture_id: await launch(context, title, planned, { group, version }) };
+      } catch {
+        return { ...about, error: "start_failed" };
+      }
+    }),
+  );
+  if (!started.some((one) => "picture_id" in one)) {
+    throw new PictureError("start_failed");
+  }
+  return {
+    group_id: group,
+    versions: started,
+    likely_usd: likelyTotal(plans.filter((_, n) => "picture_id" in (started[n] ?? {}))),
+    next_step:
+      "The panel shows them side by side, and the user can choose one there. Call look_at_picture for each picture_id.",
   };
 }
 
@@ -194,6 +298,9 @@ function describe(context: ToolContext, picture: Picture) {
     ...(picture.size === null ? {} : { size: picture.size }),
     ...(picture.cost_usd === null ? {} : { cost_usd: picture.cost_usd }),
     ...(picture.parent_id === null ? {} : { edited_from: picture.parent_id }),
+    ...(picture.group_id === null
+      ? {}
+      : { group_id: picture.group_id, version: picture.version, chosen: picture.chosen === 1 }),
   };
 }
 
@@ -347,11 +454,12 @@ async function permit(context: ToolContext, use: Permit["use"], id: string): Pro
   );
 }
 
-export async function panelStatus(context: ToolContext, id: string) {
-  const picture = await context.store.get(id);
+export async function panelStatus(context: ToolContext, id: string, known?: Picture) {
+  const picture = known ?? (await context.store.get(id));
   const base = {
     ...describe(context, picture),
     status: picture.status,
+    ratio: picture.ratio,
     seconds: Math.round((Date.now() - picture.created_at) / 1000),
   };
   if (picture.status === "failed") {
@@ -372,6 +480,20 @@ export async function panelStatus(context: ToolContext, id: string) {
     needs_small: picture.has_small === 0,
     shared_until: until === undefined ? null : new Date(until).toISOString(),
   };
+}
+
+export async function panelVersions(context: ToolContext, group: string) {
+  const found = await context.store.group(group);
+  return { versions: await Promise.all(found.map((picture) => panelStatus(context, picture.id, picture))) };
+}
+
+export async function panelChoose(context: ToolContext, id: string) {
+  const picture = await context.store.finished(id);
+  if (picture.group_id === null) {
+    throw new PictureError("not_found");
+  }
+  await context.store.choose(id, picture.group_id);
+  return { chosen: id };
 }
 
 export async function panelOpenUpload(context: ToolContext, title: string) {

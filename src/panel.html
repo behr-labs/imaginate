@@ -18,8 +18,18 @@
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible, label:focus-within { outline: 2px solid var(--bar); outline-offset: 2px; }
   input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  #grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .version { min-width: 0; }
+  .version .see { display: block; position: relative; width: 100%; padding: 0; overflow: hidden; border-radius: 10px; }
+  .version .see:disabled { opacity: 1; }
+  .version .see img { aspect-ratio: var(--shape, 1); object-fit: contain; border-radius: 0; }
+  .version .state { display: grid; place-items: center; aspect-ratio: var(--shape, 1); padding: 12px; color: var(--quiet); overflow-wrap: anywhere; }
+  .version .number { position: absolute; top: 8px; left: 8px; min-width: 26px; padding: 2px 8px; border-radius: 13px; background: #000a; color: #fff; font-weight: 600; }
+  #one { margin: 0 0 10px; }
+  .version.chosen .see { border-color: var(--bar); box-shadow: 0 0 0 2px var(--bar); }
   p { margin: 8px 0 0; overflow-wrap: anywhere; }
   .quiet { color: var(--quiet); }
+  .version .quiet { margin-bottom: 6px; }
   .link { user-select: all; -webkit-user-select: all; font-family: ui-monospace, monospace; font-size: 12px; }
   [hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) { .track div { transition: none; } }
@@ -29,7 +39,14 @@
     <div id="wait-text" role="status">Making the picture</div>
     <div class="track" id="track"><div id="bar"></div></div>
   </section>
+  <section id="versions" hidden>
+    <div id="grid"></div>
+  </section>
   <section id="done" hidden>
+    <div id="one" class="row" hidden>
+      <button type="button" id="all">All versions</button>
+      <button type="button" id="use">Use this one</button>
+    </div>
     <img id="picture" crossorigin="anonymous" alt="">
     <div class="row">
       <button type="button" id="save">Save</button>
@@ -57,7 +74,7 @@ const LONG_EDGE = 3072; // photos are reduced to this before they are sent
 const MAX_SEND = 11e6;
 const $ = (id) => document.getElementById(id);
 const waiting = new Map();
-let last = 0, can = {}, id = "", shown = null, started = false;
+let last = 0, can = {}, id = "", shown = null, started = false, working = 0;
 
 // ---- Talking to the app that shows this panel ----
 const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
@@ -90,7 +107,7 @@ addEventListener("message", ({ source, data }) => {
 const theme = (context) => { if (context?.theme) document.documentElement.style.colorScheme = context.theme; };
 
 // ---- Small helpers ----
-const show = (section) => { for (const name of ["wait", "done", "photos"]) $(name).hidden = name !== section; };
+const show = (section) => { for (const name of ["wait", "versions", "done", "photos"]) $(name).hidden = name !== section; };
 const say = (text) => { $("note").textContent = text; $("note").hidden = !text; };
 const pause = (ms) => new Promise((go) => setTimeout(go, ms));
 const base64 = (blob) => new Promise((yes, no) => {
@@ -114,6 +131,7 @@ function begin(result) {
   started = true;
   const value = result.structuredContent || {};
   if (value.add_photos) { show("photos"); return; }
+  if (value.group_id) { versions(value.group_id); return; }
   if (!value.picture_id) {
     let message = "No picture was made.";
     try { message = JSON.parse(result.content[0].text).message || message; } catch {}
@@ -142,8 +160,13 @@ async function follow() {
   }
 }
 function finished(now) {
+  // A fresh element each time: with several versions, an earlier one may still be loading.
   shown = now;
-  const first = $("picture");
+  const first = new Image();
+  first.id = "picture"; first.crossOrigin = "anonymous";
+  $("picture").replaceWith(first);
+  $("save").disabled = false; // the picture before this one may have been left while it was loading
+  const gone = () => shown !== now;
   first.alt = now.title;
   first.className = now.media_type === "image/jpeg" ? "" : "clear";
   const fresh = async () => (await tool("panel_status", { picture_id: id })).url;
@@ -151,15 +174,18 @@ function finished(now) {
     // The small copy stays on screen until the full picture takes its place. The same
     // element goes in, because the picture may not be cached and would be fetched twice.
     first.onload = first.onerror = () => {
+      if (gone()) return;
       show("done"); resize();
       $("save").disabled = true; say("Loading the full picture");
       const full = new Image();
       full.id = "picture"; full.alt = now.title; full.crossOrigin = "anonymous";
       const ready = () => { $("save").disabled = false; if ($("note").textContent === "Loading the full picture") say(""); };
       let retried = false;
-      full.onload = () => { first.replaceWith(full); ready(); sharing(shown.shared_until); resize(); };
+      full.onload = () => { if (gone()) return; first.replaceWith(full); ready(); sharing(shown.shared_until); resize(); };
       full.onerror = async () => {
+        if (gone()) return;
         if (!retried) { retried = true; try { full.src = await fresh(); return; } catch {} }
+        if (gone()) return;
         ready(); say("Only the small copy could be loaded.");
       };
       full.src = now.url;
@@ -167,20 +193,24 @@ function finished(now) {
     first.src = now.small_url;
   } else {
     let retried = false;
-    first.onload = () => { first.className = ""; show("done"); resize(); if (now.needs_small) small(first); };
+    first.onload = () => { if (gone()) return; first.className = ""; show("done"); resize(); if (now.needs_small) small(first, now.picture_id); };
     first.onerror = async () => {
+      if (gone()) return;
       if (!retried) { retried = true; try { first.src = await fresh(); return; } catch {} }
-      show(""); say("The picture could not be loaded.");
+      if (gone()) return;
+      if (tiles.size) back();
+      else show("");
+      say("The picture could not be loaded.");
     };
     first.src = now.url;
   }
   $("about").textContent = [now.model, now.size, now.cost_usd === undefined ? "" : `US$${now.cost_usd.toFixed(3)}`].filter(Boolean).join(" · ");
   sharing(now.shared_until);
 }
-async function small(image) {
+async function small(image, own) {
   try {
     const copy = await draw(image, image.naturalWidth, image.naturalHeight, 1024, "image/jpeg", 0.85);
-    await tool("panel_small", { picture_id: id, data: await base64(copy) });
+    await tool("panel_small", { picture_id: own, data: await base64(copy) });
   } catch { /* Claude is told that there is no small copy yet. */ }
 }
 function sharing(until) {
@@ -190,8 +220,116 @@ function sharing(until) {
 }
 async function busy(button, work) {
   button.disabled = true;
-  try { await work(); } catch (error) { say(error.message); } finally { button.disabled = false; }
+  // Leaving a picture while it is being saved would save or name the wrong one.
+  working += 1; $("all").disabled = true;
+  try { await work(); } catch (error) { say(error.message); } finally { button.disabled = false; working -= 1; $("all").disabled = working > 0; }
 }
+
+// ---- Several versions, to choose from ----
+const tiles = new Map();
+function tile(now) {
+  const box = document.createElement("div"), see = document.createElement("button"), use = document.createElement("button");
+  const state = document.createElement("span"), number = document.createElement("span"), about = document.createElement("p");
+  box.className = "version"; see.className = "see"; state.className = "state"; number.className = "number"; about.className = "quiet";
+  see.type = use.type = "button";
+  see.disabled = true; use.hidden = true;
+  see.setAttribute("aria-label", `Version ${now.version}`);
+  number.textContent = now.version;
+  use.textContent = "Use this one";
+  see.append(state, number);
+  box.append(see, about, use);
+  if (now.ratio) box.style.setProperty("--shape", now.ratio.replace(":", " / "));
+  $("grid").append(box);
+  const made = { box, see, use, state, about, done: false };
+  see.onclick = () => busy(see, () => openVersion(now.picture_id));
+  use.onclick = () => busy(use, () => choose(now.picture_id, now.version));
+  tiles.set(now.picture_id, made);
+  return made;
+}
+function fill(now) {
+  const one = tiles.get(now.picture_id) || tile(now);
+  if (one.done) return;
+  one.about.textContent = [now.model, now.cost_usd === undefined ? "" : `US$${now.cost_usd.toFixed(3)}`].filter(Boolean).join(" · ");
+  if (now.status === "failed") { one.done = true; one.state.textContent = now.message; return; }
+  if (now.status !== "done") { one.state.textContent = `Making, ${now.seconds} s`; return; }
+  one.done = true;
+  one.state.textContent = "Loading";
+  const image = new Image();
+  image.crossOrigin = "anonymous"; image.alt = now.title;
+  if (now.media_type !== "image/jpeg") image.className = "clear";
+  let retried = false;
+  image.onload = () => {
+    if (now.needs_small) small(image, now.picture_id);
+    one.state.replaceWith(image);
+    resize();
+  };
+  image.onerror = async () => {
+    if (!retried) {
+      retried = true;
+      try { const again = await tool("panel_status", { picture_id: now.picture_id }); image.src = again.small_url || again.url; return; } catch {}
+    }
+    one.state.textContent = "It could not be loaded. Press to try the full picture.";
+  };
+  image.src = now.small_url || now.url;
+  one.see.disabled = false; one.use.hidden = false;
+}
+function mark(picture) {
+  for (const [key, one] of tiles) {
+    one.box.classList.toggle("chosen", key === picture);
+    one.use.textContent = key === picture ? "Chosen" : "Use this one";
+    one.use.setAttribute("aria-pressed", String(key === picture));
+  }
+}
+async function versions(group) {
+  let misses = 0;
+  for (;;) {
+    let now;
+    try { now = (await tool("panel_versions", { group_id: group })).versions; misses = 0; }
+    catch (error) {
+      if (error.final || ++misses > 4) { say(error.message); return; }
+      await pause(3000 * misses);
+      continue;
+    }
+    if (tiles.size === 0) {
+      show("versions");
+      now.forEach(fill);
+      const before = now.find((one) => one.chosen);
+      if (before) mark(before.picture_id);
+    } else now.forEach(fill);
+    const left = now.filter((one) => one.status !== "done" && one.status !== "failed");
+    if (left.length === 0) return;
+    await pause(left[0].seconds < 60 ? 2000 : 5000);
+  }
+}
+async function openVersion(picture) {
+  const now = await tool("panel_status", { picture_id: picture });
+  if (now.status !== "done") throw new Error(now.message || "That version is not finished.");
+  id = picture;
+  $("link").hidden = $("other").hidden = true;
+  $("one").hidden = false;
+  $("use").textContent = tiles.get(picture).use.textContent;
+  say("");
+  finished(now);
+}
+function back() {
+  shown = null;
+  show("versions"); say(""); resize();
+}
+async function choose(picture, number) {
+  // One choice at a time, so that what is marked here is what the server keeps.
+  const buttons = [$("use"), ...[...tiles.values()].map((one) => one.use)];
+  for (const button of buttons) button.disabled = true;
+  try { await tool("panel_choose", { picture_id: picture }); } finally { for (const button of buttons) button.disabled = false; }
+  mark(picture);
+  $("use").textContent = tiles.get(id)?.use.textContent || "Use this one";
+  if (can.updateModelContext) {
+    ask("ui/update-model-context", { content: [{ type: "text", text: `The user chose version ${number} to go on with: picture_id ${picture}` }] }).catch(() => {});
+  }
+  say(`Version ${number} chosen. Tell Claude what to do with it.`);
+}
+$("all").onclick = back;
+$("use").onclick = () => busy($("use"), () => choose(id, shown.version));
+
 async function openFull() {
   const fresh = await tool("panel_status", { picture_id: id });
   const result = await ask("ui/open-link", { url: fresh.url });

@@ -47,7 +47,7 @@ export const userConfigSchema = z.strictObject({
   // these, so their provider may keep prompts and pictures for its own safety
   // checks. Data collection is still denied, and the provider still pinned.
   allow_safety_retention: z.array(key).max(30).default([]),
-  max_running: z.number().int().min(1).max(10).default(3),
+  max_running: z.number().int().min(1).max(10).default(4),
   timeout_s: z.number().int().min(30).max(600).default(300),
 });
 

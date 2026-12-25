@@ -109,13 +109,13 @@ export async function runJob(
     const references: { type: MediaType; bytes: Uint8Array }[] = [];
     let total = 0;
     const wanted = [
-      ...(spec.edit_of === null ? [] : [{ id: spec.edit_of, edit: true }]),
+      ...(spec.edit_of === null ? [] : [{ id: spec.edit_of, edit: spec.small_references !== true }]),
       ...spec.references.map((item) => ({ id: item.picture_id, edit: false })),
     ];
     for (const item of wanted) {
       const loaded = await reference(store, env.IMAGES, item.id, item.edit);
       total += loaded.bytes.length;
-      if (total > REFERENCES_LIMIT) {
+      if (total > (spec.small_references === true ? REFERENCES_LIMIT / 2 : REFERENCES_LIMIT)) {
         throw new PictureError("references_too_large");
       }
       references.push(loaded);

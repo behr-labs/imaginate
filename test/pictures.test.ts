@@ -198,7 +198,7 @@ describe("making a picture", () => {
   });
 
   it("makes no more than the allowed number at a time", async () => {
-    for (let n = 0; n < 3; n += 1) {
+    for (let n = 0; n < 4; n += 1) {
       expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
     }
     expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).value.error).toBe("too_many_running");
@@ -603,5 +603,128 @@ describe("the panel", () => {
         _meta: { ui: { csp: { connectDomains: [ORIGIN], resourceDomains: [ORIGIN] } } },
       });
     }
+  });
+});
+
+describe("several versions", () => {
+  const ask = (args: Json = {}) => tool("make_versions", { prompt: PROMPT, title: "Copper heron", ...args });
+  const ids = (value: Json) => (value.versions as Json[]).map((one) => String(one.picture_id));
+  const calls = () => world.outbound.filter((entry) => entry.url.startsWith("https://openrouter.ai/"));
+
+  it("makes them together, one job and one call each, and shows them in order", async () => {
+    const { value } = await ask();
+    expect(value).toMatchObject({ likely_usd: 0.12 });
+    const made = ids(value);
+    expect(new Set(made).size).toBe(4);
+    expect(started.map((job) => job.id).sort()).toEqual([...made].sort());
+    for (const id of made) {
+      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    }
+    expect(calls()).toHaveLength(4);
+    const shown = (await tool("panel_versions", { group_id: value.group_id })).value.versions as Json[];
+    expect(shown.map((one) => [one.picture_id, one.version, one.status, one.chosen])).toEqual(
+      made.map((id, n) => [id, n + 1, "done", false]),
+    );
+    expect(shown[1]).toMatchObject({ title: "Copper heron, version 2" });
+  });
+
+  it("shares them out among several models, and gives a size only to those that offer one", async () => {
+    const { value } = await ask({ models: ["nano-banana", "mai"], versions: 3, size: "2K" });
+    const made = value.versions as Json[];
+    expect(made.map((one) => one.size)).toEqual(["2K", "chosen by the model", "2K"]);
+    expect(made[0]?.model).toBe(made[2]?.model);
+    expect(made[0]?.model).not.toBe(made[1]?.model);
+  });
+
+  it("never makes them in 4K, even when that is the user's usual size", async () => {
+    await tool("change_settings", { default_size: "4K" });
+    expect((await ask({ versions: 2 })).value).toMatchObject({ versions: [{ size: "2K" }, { size: "2K" }] });
+    expect((await ask({ versions: 2, size: "4K" })).value.versions).toBeUndefined();
+  });
+
+  it("counts the cost of all of them against the user's limit", async () => {
+    await tool("change_settings", { confirm_over_usd: 0.1 });
+    expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
+    expect((await ask({ versions: 3 })).isError).toBe(false);
+    await env.DB.prepare("DELETE FROM pictures").run();
+    expect((await ask()).value.error).toBe("needs_confirmation");
+    expect((await ask({ confirmed: true })).isError).toBe(false);
+  });
+
+  it("starts all of them or none", async () => {
+    await tool("make_picture", { prompt: PROMPT, title: "x" });
+    started = [];
+    expect((await ask()).value.error).toBe("too_many_running");
+    expect((await ask({ models: ["nano-banana", "someone/else"] })).value.error).toBe("unknown_model");
+    world.env = {
+      ...world.env,
+      USER_CONFIG: JSON.stringify({ allowed_github_ids: [ALLOWED_ID], max_running: 2 }),
+    };
+    expect((await ask({ versions: 3 })).value.error).toBe("too_many_versions");
+    expect((await tool("picture_guide")).value.max_versions).toBe(2);
+    expect(started).toEqual([]);
+  });
+
+  it("says which could not be started, and keeps the others", async () => {
+    let unlucky: string | undefined;
+    const jobs = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        start: async (_owner: string, id: string) => {
+          unlucky ??= id;
+          if (id === unlucky) {
+            throw new Error("not now");
+          }
+        },
+      }),
+    };
+    world.env = { ...world.env, JOBS: jobs as unknown as Env["JOBS"] };
+    const { value, isError } = await ask();
+    expect(isError).toBe(false);
+    expect((value.versions as Json[]).filter((one) => one.error === "start_failed")).toHaveLength(1);
+    expect(value.likely_usd).toBe(0.09);
+  });
+
+  it("asks first when nobody knows the price, and refuses a model that makes only 4K", async () => {
+    const base = { provider: "example-host", good_for: "invented tests", ratios: ["1:1"] };
+    world = makeWorld({
+      allowed_github_ids: [ALLOWED_ID],
+      extra_models: {
+        unpriced: { ...base, id: "example/painter-1", name: "Unpriced" },
+        large: { ...base, id: "example/painter-2", name: "Large", sizes: ["4K"], usd: { "4K": 0.01 } },
+      },
+    });
+    token = await accessToken(world);
+    expect((await ask({ versions: 2, models: ["unpriced"] })).value.error).toBe("needs_confirmation");
+    const { value } = await ask({ versions: 2, models: ["unpriced"], confirmed: true });
+    expect(value.likely_usd).toBeNull();
+    expect((await ask({ versions: 2, models: ["large"], confirmed: true })).value.error).toBe("bad_size");
+  });
+
+  it("remembers the one the user chose, and only the last", async () => {
+    const { value } = await ask({ versions: 2 });
+    const [first, second] = ids(value);
+    expect((await tool("panel_choose", { picture_id: first })).value.error).toBe("not_ready");
+    for (const id of ids(value)) {
+      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    }
+    await tool("panel_choose", { picture_id: first });
+    await tool("panel_choose", { picture_id: second });
+    const { pictures } = (await tool("list_pictures")).value as { pictures: Json[] };
+    expect(pictures.filter((one) => one.chosen === true).map((one) => one.picture_id)).toEqual([second]);
+    const alone = await made();
+    expect((await tool("panel_choose", { picture_id: alone })).value.error).toBe("not_found");
+  });
+
+  it("do not exist for another account", async () => {
+    world.env = { ...world.env, USER_CONFIG: JSON.stringify({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] }) };
+    const { value } = await ask({ versions: 2 });
+    for (const id of ids(value)) {
+      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    }
+    world.githubId = OTHER_ID;
+    token = await accessToken(world);
+    expect((await tool("panel_versions", { group_id: value.group_id })).value.error).toBe("not_found");
+    expect((await tool("panel_choose", { picture_id: ids(value)[0] })).value.error).toBe("not_found");
   });
 });

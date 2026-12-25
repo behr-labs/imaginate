@@ -26,16 +26,21 @@ import {
   list,
   look,
   MAX_PHOTO_BYTES,
+  MAX_VERSIONS,
   make,
+  makeVersions,
+  panelChoose,
   panelOpenUpload,
   panelPhoto,
   panelSmall,
   panelStatus,
+  panelVersions,
   remove,
   saveSet,
   share,
   stopSharing,
   type ToolContext,
+  VERSION_SIZES,
 } from "./tools.ts";
 
 const PANEL_TYPE = "text/html;profile=mcp-app";
@@ -62,6 +67,29 @@ const reference = z.strictObject({
     .describe("object: reproduce this exact thing. person: keep this likeness. style: borrow the look only."),
   note: z.string().trim().min(1).max(120).optional().describe("What it shows, in a few words."),
 });
+
+const prompt = z
+  .string()
+  .trim()
+  .min(1)
+  .max(8000)
+  .describe(
+    "The scene in plain sentences, with exact wording in double quotes. For an edit, only the change.",
+  );
+const modelKey = z.string().max(40);
+/** What make_picture and make_versions have in common. */
+const picture = {
+  ratio: z
+    .string()
+    .regex(/^[1-9][0-9]?:[1-9][0-9]?$/)
+    .optional()
+    .describe("The shape, such as 16:9. Left out: 1:1, or for an edit the shape it has."),
+  transparent: z.boolean().optional().describe("A transparent background."),
+  edit_picture_id: pictureId.optional().describe("The picture to change. It is kept as it is."),
+  references: z.array(reference).max(14).optional(),
+  reference_set: setName.optional().describe("A saved set to use as well."),
+  confirmed: z.boolean().optional().describe("True only after the user agreed to the cost."),
+};
 
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
@@ -138,36 +166,47 @@ function buildServer(context: ToolContext, uri: string): McpServer {
       description:
         "Makes a new picture, or a changed copy of one, and shows it in a panel. It costs money and returns before the picture is finished. First tell the user in one line the model, the reason and the likely cost. Then call look_at_picture with the picture_id it returns.",
       inputSchema: z.strictObject({
-        prompt: z
-          .string()
-          .trim()
-          .min(1)
-          .max(8000)
-          .describe(
-            "The scene in plain sentences, with exact wording in double quotes. For an edit, only the change.",
-          ),
+        prompt,
         title: title.describe("A short name to find it by later."),
-        model: z
-          .string()
-          .max(40)
-          .optional()
-          .describe("A key from picture_guide. Left out: the user's default."),
+        model: modelKey.optional().describe("A key from picture_guide. Left out: the user's default."),
         size: z.enum(SIZES).optional().describe("Left out: the user's default."),
-        ratio: z
-          .string()
-          .regex(/^[1-9][0-9]?:[1-9][0-9]?$/)
-          .optional()
-          .describe("The shape, such as 16:9. Left out: 1:1, or for an edit the shape it has."),
-        transparent: z.boolean().optional().describe("A transparent background."),
-        edit_picture_id: pictureId.optional().describe("The picture to change. It is kept as it is."),
-        references: z.array(reference).max(14).optional(),
-        reference_set: setName.optional().describe("A saved set to use as well."),
-        confirmed: z.boolean().optional().describe("True only after the user agreed to the cost."),
+        ...picture,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       _meta: panel,
     },
     (input) => guarded(async () => answer(await make(context, input))),
+  );
+
+  server.registerTool(
+    "make_versions",
+    {
+      title: "Make several versions",
+      description:
+        "Makes two to four versions of one picture at the same time and shows them side by side, so that the user can choose one to go on with. Only when the user asks for versions, options or variants: each one costs as much as a picture. First tell the user in one line the models, the reason and the likely cost of all of them together. Then call look_at_picture for each picture_id it returns.",
+      inputSchema: z.strictObject({
+        prompt,
+        title: title.describe("A short name for all of them. Each gets its number added."),
+        versions: z.number().int().min(2).max(MAX_VERSIONS).default(MAX_VERSIONS),
+        models: z
+          .array(modelKey)
+          .min(1)
+          .max(MAX_VERSIONS)
+          .refine((keys) => new Set(keys).size === keys.length, "name each model once")
+          .optional()
+          .describe(
+            "Keys from picture_guide. One: different takes by the same model, when the look is settled. Several: shared out among them in turn, to find a look. Left out: the user's default.",
+          ),
+        size: z
+          .enum(VERSION_SIZES)
+          .optional()
+          .describe("Left out: the user's default, but never 4K. Make the chosen one in 4K afterwards."),
+        ...picture,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      _meta: panel,
+    },
+    (input) => guarded(async () => answer(await makeVersions(context, input))),
   );
 
   server.registerTool(
@@ -331,6 +370,26 @@ function buildServer(context: ToolContext, uri: string): McpServer {
       _meta: panelOnly,
     },
     (input) => guarded(async () => answer(await panelStatus(context, input.picture_id))),
+  );
+  server.registerTool(
+    "panel_versions",
+    {
+      description: "For the panel only.",
+      inputSchema: z.strictObject({ group_id: z.uuid() }),
+      annotations: READ,
+      _meta: panelOnly,
+    },
+    (input) => guarded(async () => answer(await panelVersions(context, input.group_id))),
+  );
+  server.registerTool(
+    "panel_choose",
+    {
+      description: "For the panel only.",
+      inputSchema: z.strictObject({ picture_id: pictureId }),
+      annotations: CHANGE,
+      _meta: panelOnly,
+    },
+    (input) => guarded(async () => answer(await panelChoose(context, input.picture_id))),
   );
   server.registerTool(
     "panel_open_upload",
