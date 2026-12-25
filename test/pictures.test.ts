@@ -1,0 +1,521 @@
+// The connector from end to end, with an invented model provider. Pictures are
+// one-pixel files; every name, prompt and account is made up.
+
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, it } from "vitest";
+import worker from "../src/index.ts";
+import { runJob } from "../src/job.ts";
+import { signPermit } from "../src/links.ts";
+import { panelUri } from "../src/mcp.ts";
+import { Store } from "../src/store.ts";
+import {
+  ALLOWED_ID,
+  accessToken,
+  call,
+  makeWorld,
+  migrate,
+  ORIGIN,
+  OTHER_ID,
+  rpc,
+  type World,
+} from "./helpers.ts";
+
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PNG_BYTES = Uint8Array.fromBase64(PNG);
+const PROMPT = "An invented heron made of copper.";
+
+type Json = Record<string, unknown>;
+interface ToolReply {
+  readonly value: Json;
+  readonly isError: boolean;
+  readonly content: { type: string; text?: string; data?: string }[];
+}
+
+let world: World;
+let token: string;
+let started: { owner: string; id: string }[];
+
+async function tool(name: string, args: Json = {}): Promise<ToolReply> {
+  const { message } = await rpc(world, token, "tools/call", { name, arguments: args });
+  const result = message?.result as { content: ToolReply["content"]; isError?: boolean } | undefined;
+  if (result === undefined) {
+    throw new Error(`no result: ${JSON.stringify(message)}`);
+  }
+  const text = result.content.find((part) => part.type === "text")?.text ?? "{}";
+  let value: Json = {};
+  try {
+    value = JSON.parse(text) as Json;
+  } catch {
+    value = { text };
+  }
+  return { value, isError: result.isError === true, content: result.content };
+}
+
+const reply = (extra: Json = {}): Response =>
+  Response.json({
+    created: 1,
+    data: [{ b64_json: PNG, media_type: "image/png" }],
+    usage: { cost: 0.031 },
+    ...extra,
+  });
+
+/** Asks for a picture and runs its job. Returns the picture's id. */
+async function made(args: Json = {}): Promise<string> {
+  const { value } = await tool("make_picture", { prompt: PROMPT, title: "Copper heron", ...args });
+  const id = String(value.picture_id);
+  await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+  return id;
+}
+
+async function upload(title: string, body: Uint8Array): Promise<{ id: string; response: Response }> {
+  const { value } = await tool("panel_open_upload", { title });
+  const path = new URL(String(value.url)).pathname;
+  return { id: String(value.picture_id), response: await call(world, path, { method: "POST", body }) };
+}
+
+const sent = (): Json => {
+  const calls = world.outbound.filter((entry) => entry.url.startsWith("https://openrouter.ai/"));
+  return JSON.parse(calls.at(-1)?.body ?? "{}") as Json;
+};
+
+beforeEach(async () => {
+  await migrate(env.DB);
+  world = makeWorld();
+  world.modelReply = () => reply();
+  started = [];
+  const jobs = {
+    idFromName: (name: string) => name,
+    get: () => ({
+      start: async (owner: string, id: string) => {
+        started.push({ owner, id });
+      },
+    }),
+  };
+  world.env = { ...world.env, JOBS: jobs as unknown as Env["JOBS"] };
+  token = await accessToken(world);
+});
+
+describe("making a picture", () => {
+  it("returns at once, makes it in the job, and lets the assistant look at it", async () => {
+    const first = await tool("make_picture", { prompt: PROMPT, title: "Copper heron" });
+    const id = String(first.value.picture_id);
+    expect(first.isError).toBe(false);
+    expect(started).toEqual([{ owner: String(ALLOWED_ID), id }]);
+    expect((await tool("panel_status", { picture_id: id })).value.status).toBe("working");
+
+    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    const status = (await tool("panel_status", { picture_id: id })).value;
+    expect(status).toMatchObject({ status: "done", cost_usd: 0.031, media_type: "image/png" });
+    const picture = await call(world, new URL(String(status.url)).pathname);
+    expect(picture.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await picture.arrayBuffer())).toEqual(PNG_BYTES);
+
+    const look = await tool("look_at_picture", { picture_id: id });
+    expect(look.content.map((part) => part.type)).toEqual(["image", "text"]);
+  });
+
+  it("pins one provider, refuses fallbacks and data collection, and asks for zero retention", async () => {
+    await made({ size: "2K", ratio: "16:9", transparent: true });
+    expect(sent()).toEqual({
+      model: "google/gemini-nano-banana-3",
+      prompt: PROMPT,
+      n: 1,
+      resolution: "2K",
+      aspect_ratio: "16:9",
+      background: "transparent",
+      provider: {
+        only: ["google-vertex/global"],
+        order: ["google-vertex/global"],
+        allow_fallbacks: false,
+        data_collection: "deny",
+        zdr: true,
+      },
+    });
+  });
+
+  it.each([
+    [{ model: "someone/else" }, "unknown_model"],
+    [{ model: "mai", size: "4K" }, "bad_size"],
+    [{ model: "mai", ratio: "21:9" }, "bad_ratio"],
+    [{ model: "nano-banana-2", transparent: true }, "no_transparency"],
+    [{ edit_picture_id: crypto.randomUUID() }, "not_found"],
+    [{ reference_set: "nothing here" }, "unknown_set"],
+  ])("refuses %o before anything is spent", async (args, code) => {
+    const result = await tool("make_picture", { prompt: PROMPT, title: "x", ...args });
+    expect(result.isError).toBe(true);
+    expect(result.value.error).toBe(code);
+    expect(started).toEqual([]);
+  });
+
+  it("asks first when the cost is over the user's limit or they want to be asked", async () => {
+    const ask = (args: Json) => tool("make_picture", { prompt: PROMPT, title: "x", ...args });
+    await tool("change_settings", { confirm_over_usd: 0.1 });
+    expect((await ask({ size: "4K" })).value.error).toBe("needs_confirmation");
+    expect((await ask({ size: "1K" })).isError).toBe(false);
+    expect((await ask({ size: "4K", confirmed: true })).isError).toBe(false);
+    await tool("change_settings", { always_ask: true });
+    expect((await ask({ size: "1K" })).value.error).toBe("needs_confirmation");
+  });
+
+  it("makes no more than the allowed number at a time", async () => {
+    for (let n = 0; n < 3; n += 1) {
+      expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
+    }
+    expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).value.error).toBe("too_many_running");
+  });
+
+  it.each([
+    [() => new Response("the prompt was: heron", { status: 400 }), "refused"],
+    [() => new Response("", { status: 402 }), "no_credit"],
+    [() => new Response("", { status: 404 }), "no_endpoint"],
+    [() => new Response("", { status: 502 }), "upstream"],
+    [() => new Response("<html>"), "bad_reply"],
+    [() => Response.json({ data: [] }), "bad_reply"],
+    [() => Response.json({ data: [{ b64_json: btoa("<svg onload=x>") }] }), "bad_reply"],
+  ])("turns a failed call into fixed text, never the provider's words (%#)", async (answer, code) => {
+    world.modelReply = answer;
+    const id = await made();
+    const result = await tool("look_at_picture", { picture_id: id });
+    expect(result.value.error).toBe(code);
+    expect(JSON.stringify(result.content)).not.toContain("heron");
+    expect(world.outbound.filter((entry) => entry.url.includes("openrouter"))).toHaveLength(1);
+  });
+
+  it("keeps the earlier picture when it is edited, and sends it first", async () => {
+    const original = await made();
+    const style = await made();
+    const changed = await made({
+      prompt: "Make it silver.",
+      edit_picture_id: original,
+      references: [{ picture_id: style, role: "style" }],
+    });
+    const body = sent() as { prompt: string; input_references: unknown[]; aspect_ratio?: string };
+    expect(body.input_references).toHaveLength(2);
+    expect(body.aspect_ratio).toBeUndefined();
+    expect(body.prompt).toMatch(
+      /^Image 1 is the picture to change.*\nImage 2 is for style only.*\nMake it silver\.$/,
+    );
+    expect((await tool("panel_status", { picture_id: original })).value.status).toBe("done");
+    expect((await tool("panel_status", { picture_id: changed })).value.edited_from).toBe(original);
+  });
+
+  it("leaves nothing behind when a picture is deleted while it is being made", async () => {
+    const { value } = await tool("make_picture", { prompt: PROMPT, title: "x" });
+    const id = String(value.picture_id);
+    world.modelReply = async () => {
+      await new Store(world.env, String(ALLOWED_ID)).remove([id]);
+      return reply();
+    };
+    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    const left = await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` });
+    expect(left.objects).toEqual([]);
+  });
+
+  it("pays once and keeps the picture when a finished job is started again", async () => {
+    const id = await made();
+    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    expect(world.outbound.filter((entry) => entry.url.includes("openrouter"))).toHaveLength(1);
+    expect((await tool("panel_status", { picture_id: id })).value.status).toBe("done");
+  });
+
+  it("offers the small copy by an address that opens nothing else", async () => {
+    const id = await made();
+    await env.PICTURES.put(`${ALLOWED_ID}/${id}/small`, PNG_BYTES, {
+      httpMetadata: { contentType: "image/png" },
+    });
+    await env.DB.prepare("UPDATE pictures SET has_small = 1").run();
+    const { value } = await tool("panel_status", { picture_id: id });
+    const path = new URL(String(value.small_url)).pathname;
+    expect((await call(world, path)).status).toBe(200);
+    expect((await call(world, path.replace("/t/", "/p/"))).status).toBe(404);
+  });
+
+  it("writes no prompt and no title into the call log", async () => {
+    await made();
+    const { results } = await env.DB.prepare("SELECT * FROM calls").all();
+    expect(results).toHaveLength(1);
+    expect(JSON.stringify(results)).not.toMatch(/heron/i);
+  });
+});
+
+describe("the job object", () => {
+  it("never makes a second call after it was cut off", async () => {
+    const owner = String(ALLOWED_ID);
+    const id = crypto.randomUUID();
+    const store = new Store(env, owner);
+    await store.begin(
+      id,
+      "x",
+      {
+        prompt: PROMPT,
+        model: "nano-banana",
+        size: "1K",
+        ratio: "1:1",
+        transparent: false,
+        edit_of: null,
+        references: [],
+      },
+      null,
+    );
+    const stub = env.JOBS.get(env.JOBS.idFromName(id));
+    await runInDurableObject(stub, async (_object, state) => {
+      await state.storage.put("job", { owner, id, called: true });
+      await state.storage.setAlarm(Date.now() + 60_000);
+    });
+    await runDurableObjectAlarm(stub);
+    expect(await store.get(id)).toMatchObject({ status: "failed", error: "lost" });
+    await runInDurableObject(stub, async (_object, state) => {
+      expect((await state.storage.list()).size).toBe(0);
+    });
+  });
+});
+
+describe("one account's pictures", () => {
+  it("do not exist for another account", async () => {
+    world = { ...makeWorld({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] }) };
+    world.modelReply = () => reply();
+    token = await accessToken(world);
+    const id = crypto.randomUUID();
+    const store = new Store(world.env, String(ALLOWED_ID));
+    await env.DB.prepare(
+      "INSERT INTO pictures (id, owner, kind, status, title, created_at) VALUES (?, ?, 'made', 'done', 'mine', ?)",
+    )
+      .bind(id, String(ALLOWED_ID), Date.now())
+      .run();
+    const other = makeWorld({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] });
+    other.githubId = OTHER_ID;
+    world = other;
+    token = await accessToken(world);
+    for (const name of [
+      "look_at_picture",
+      "show_picture",
+      "delete_picture",
+      "share_picture",
+      "stop_sharing",
+      "panel_status",
+    ]) {
+      expect((await tool(name, { picture_id: id })).value.error, name).toBe("not_found");
+    }
+    expect((await tool("make_picture", { prompt: "x", title: "x", edit_picture_id: id })).value.error).toBe(
+      "not_found",
+    );
+    expect((await tool("list_pictures")).value.pictures).toEqual([]);
+    expect((await store.get(id)).status).toBe("done");
+  });
+});
+
+describe("links", () => {
+  it("shares one picture until it is switched off", async () => {
+    const id = await made();
+    const shared = (await tool("share_picture", { picture_id: id })).value;
+    const hours = (Date.parse(String(shared.works_until)) - Date.now()) / 3_600_000;
+    expect(hours).toBeGreaterThan(23.9);
+    expect(hours).toBeLessThanOrEqual(24);
+    const path = new URL(String(shared.link)).pathname;
+    const seen = await call(world, path);
+    expect(seen.status).toBe(200);
+    expect(seen.headers.get("x-robots-tag")).toContain("noindex");
+    expect(seen.headers.get("access-control-allow-origin")).toBeNull();
+    // Only a digest of the link is stored.
+    const { results } = await env.DB.prepare("SELECT * FROM shares").all();
+    expect(JSON.stringify(results)).not.toContain(path.slice(3));
+
+    expect((await tool("stop_sharing", { picture_id: id })).value.links_switched_off).toBe(1);
+    expect((await call(world, path)).status).toBe(404);
+  });
+
+  it("stops working when it runs out, or when its owner is taken off the list", async () => {
+    const id = await made();
+    const { value } = await tool("share_picture", { picture_id: id, hours: 48 });
+    const path = new URL(String(value.link)).pathname;
+    const without = { ...world, env: { ...world.env, USER_CONFIG: '{"allowed_github_ids":[1]}' } };
+    expect((await call(without, path)).status).toBe(404);
+    await env.DB.prepare("UPDATE shares SET expires_at = ?")
+      .bind(Date.now() - 1)
+      .run();
+    expect((await call(world, path)).status).toBe(404);
+  });
+
+  it("refuses a panel address that was changed, has run out, or is for something else", async () => {
+    const id = await made();
+    const secret = world.env.GITHUB_CLIENT_SECRET;
+    const permit = { use: "see", owner: String(ALLOWED_ID), id, expires: Date.now() + 1000 } as const;
+    const good = await signPermit(permit, secret);
+    expect((await call(world, `/p/${good}`)).status).toBe(200);
+    const old = await signPermit({ ...permit, expires: Date.now() - 1 }, secret);
+    const upload = await signPermit({ ...permit, use: "upload" }, secret);
+    const foreign = await signPermit(permit, "another-secret");
+    const [body, signature] = good.split(".");
+    const swapped = `${btoa(JSON.stringify(["see", "1", id, permit.expires])).replaceAll("=", "")}.${signature}`;
+    for (const bad of [old, upload, foreign, swapped, `${body}.`, `${body}`, "", "x.y.z"]) {
+      expect((await call(world, `/p/${bad}`)).status, bad).toBe(404);
+    }
+  });
+});
+
+describe("photos", () => {
+  const withSecret = new Uint8Array([
+    ...PNG_BYTES.slice(0, 33),
+    ...[0, 0, 0, 10],
+    ...new TextEncoder().encode("tEXtGPS-SECRET"),
+    ...[0, 0, 0, 0],
+    ...PNG_BYTES.slice(33),
+  ]);
+
+  it("are stored without their hidden details, once", async () => {
+    const { id, response } = await upload("Garden", withSecret);
+    expect(response.status).toBe(200);
+    const stored = await env.PICTURES.get(`${ALLOWED_ID}/${id}/full`);
+    expect(new Uint8Array((await stored?.arrayBuffer()) ?? new ArrayBuffer())).toEqual(PNG_BYTES);
+    const listed = (await tool("list_pictures", { kind: "photo" })).value.pictures as Json[];
+    expect(listed.map((entry) => entry.title)).toEqual(["Garden"]);
+
+    const again = await signPermit(
+      { use: "upload", owner: String(ALLOWED_ID), id, expires: Date.now() + 1000 },
+      world.env.GITHUB_CLIENT_SECRET,
+    );
+    expect((await call(world, `/u/${again}`, { method: "POST", body: PNG_BYTES })).status).toBe(400);
+  });
+
+  it("can come through the client instead", async () => {
+    const { value } = await tool("panel_open_upload", { title: "Garden" });
+    const id = String(value.picture_id);
+    expect((await tool("panel_photo", { picture_id: id, data: withSecret.toBase64() })).isError).toBe(false);
+    expect((await tool("panel_photo", { picture_id: id, data: PNG })).value.error).toBe("upload_closed");
+  });
+
+  it("can be chosen on a page of the server's own, which says nothing about the picture", async () => {
+    const { value } = await tool("panel_open_upload", { title: "Garden" });
+    const path = new URL(String(value.url)).pathname;
+    const page = await call(world, path);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toMatch(
+      /^default-src 'none'; script-src 'nonce-[^']{24}'; .*frame-ancestors 'none'$/,
+    );
+    const html = await page.text();
+    expect(html).not.toContain("NONCE");
+    expect(html).not.toContain("Garden");
+    expect((await call(world, path, { method: "POST", body: PNG_BYTES })).status).toBe(200);
+    expect((await call(world, `${path}x`)).status).toBe(404);
+  });
+
+  it("do not stay in progress when they cannot be stored", async () => {
+    const { value } = await tool("panel_open_upload", { title: "Garden" });
+    const broken = {
+      ...world.env,
+      PICTURES: { put: () => Promise.reject(new Error("no")) } as unknown as R2Bucket,
+    };
+    const path = new URL(String(value.url)).pathname;
+    const response = await call({ ...world, env: broken }, path, { method: "POST", body: PNG_BYTES });
+    expect(await response.json()).toMatchObject({ error: "storage" });
+    expect((await tool("panel_status", { picture_id: value.picture_id })).value.status).toBe("failed");
+  });
+
+  it("are refused, and nothing is stored, when they cannot be cleaned", async () => {
+    const { id, response } = await upload("Odd", new TextEncoder().encode("<svg onload=alert(1)>"));
+    expect(response.status).toBe(400);
+    expect(await env.PICTURES.get(`${ALLOWED_ID}/${id}/full`)).toBeNull();
+  });
+});
+
+describe("settings, sets and the guide", () => {
+  it("remembers what the user asked for, and only that", async () => {
+    await tool("change_settings", {
+      default_model: "mai",
+      model_notes: ["Use nano-banana for anything with words in it."],
+      presets: { "Team Look": { look: "Invented teal and sand." }, minimal: { look: "Mine." } },
+    });
+    const guide = (await tool("picture_guide")).value;
+    const settings = guide.settings as { default_model: string; presets: Json; model_notes: string[] };
+    expect(settings.default_model).toBe("mai");
+    expect(settings.model_notes).toHaveLength(1);
+    expect(settings.presets["team look"]).toEqual({ look: "Invented teal and sand." });
+    expect(settings.presets.minimal).toEqual({ look: "Mine." });
+    expect(settings.presets.watercolour).toBeDefined();
+    expect(JSON.stringify(guide)).not.toContain(String(ALLOWED_ID));
+  });
+
+  it("offers no way to a protected setting", async () => {
+    for (const args of [
+      { allowed_github_ids: [1] },
+      { allowed_models: ["x"] },
+      { require_zero_retention: false },
+      { auto_delete_days: 1 },
+    ]) {
+      expect((await tool("change_settings", args)).isError).toBe(true);
+    }
+    expect((await tool("change_settings", { default_model: "someone-else" })).value.error).toBe(
+      "unknown_model",
+    );
+  });
+
+  it("uses a set by name, checks the model's limit, and protects its pictures", async () => {
+    const id = await made();
+    const pictures = Array.from({ length: 6 }, () => ({ picture_id: id, role: "object", note: "the heron" }));
+    const saved = (await tool("save_reference_set", { name: "Heron", pictures })).value;
+    expect(saved.models_that_accept_it).toEqual(["nano-banana", "nano-banana-2"]);
+    const ask = (model: string) =>
+      tool("make_picture", { prompt: PROMPT, title: "x", model, reference_set: "heron" });
+    expect((await ask("mai")).value.error).toBe("too_many_references");
+    expect((await ask("nano-banana")).isError).toBe(false);
+    expect((await tool("delete_picture", { picture_id: id })).value.error).toBe("in_a_set");
+    await tool("delete_reference_set", { name: "heron" });
+    expect((await tool("delete_picture", { picture_id: id })).isError).toBe(false);
+    expect((await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` })).objects).toEqual([]);
+  });
+
+  it("removes a failed picture's prompt after a day", async () => {
+    world.modelReply = () => new Response("", { status: 400 });
+    const id = await made();
+    const prefix = `${ALLOWED_ID}/${id}/`;
+    await worker.scheduled({} as ScheduledController, world.env);
+    expect((await env.PICTURES.list({ prefix })).objects).toHaveLength(1);
+    await env.DB.prepare("UPDATE pictures SET created_at = 1 WHERE id = ?").bind(id).run();
+    await worker.scheduled({} as ScheduledController, world.env);
+    expect((await env.PICTURES.list({ prefix })).objects).toEqual([]);
+  });
+
+  it("deletes by age only when asked, and never what is in a set", async () => {
+    const [old, kept, fresh] = [await made(), await made(), await made()];
+    await tool("save_reference_set", { name: "keep", pictures: [{ picture_id: kept, role: "style" }] });
+    await env.DB.prepare("UPDATE pictures SET created_at = ? WHERE id IN (?, ?)")
+      .bind(Date.now() - 40 * 86_400_000, old, kept)
+      .run();
+    const run = () => worker.scheduled({} as ScheduledController, world.env);
+    const ids = async () =>
+      ((await tool("list_pictures")).value.pictures as Json[]).map((entry) => entry.picture_id).sort();
+    await run();
+    expect(await ids()).toEqual([old, kept, fresh].sort());
+    await tool("change_settings", { auto_delete_days: 30 });
+    await run();
+    expect(await ids()).toEqual([kept, fresh].sort());
+  });
+});
+
+describe("the panel", () => {
+  it("is offered at an address of its own, and an old address still works", async () => {
+    const uri = await panelUri();
+    const { message } = await rpc(world, token, "tools/list");
+    const { tools } = (message?.result ?? { tools: [] }) as {
+      tools: { name: string; _meta?: { ui?: Json } }[];
+    };
+    const ui = Object.fromEntries(tools.map((entry) => [entry.name, entry._meta?.ui]));
+    expect(ui.make_picture).toEqual({ resourceUri: uri });
+    expect(ui.look_at_picture).toBeUndefined();
+    for (const name of Object.keys(ui).filter((entry) => entry.startsWith("panel_"))) {
+      expect(ui[name]).toEqual({ visibility: ["app"] });
+    }
+    for (const address of [uri, "ui://imaginate/panel-000000000000.html"]) {
+      const read = await rpc(world, token, "resources/read", { uri: address });
+      const { contents } = (read.message?.result ?? { contents: [] }) as { contents: Json[] };
+      const [content] = contents;
+      expect(content).toMatchObject({
+        uri: address,
+        mimeType: "text/html;profile=mcp-app",
+        _meta: { ui: { csp: { connectDomains: [ORIGIN], resourceDomains: [ORIGIN] } } },
+      });
+    }
+  });
+});

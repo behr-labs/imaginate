@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picture</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --soft: #8882; --quiet: #777; --bar: #c2683f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; color: CanvasText; font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; }
+  img { display: block; width: 100%; height: auto; border-radius: 10px; }
+  .clear { background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / 20px 20px; }
+  .wait { border: 1px solid var(--line); border-radius: 10px; padding: 28px 20px; }
+  .track { height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; margin-top: 12px; }
+  .track div { height: 100%; width: 0; background: var(--bar); transition: width 1.5s linear; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  button, label { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, label:focus-within { outline: 2px solid var(--bar); outline-offset: 2px; }
+  input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  p { margin: 8px 0 0; overflow-wrap: anywhere; }
+  .quiet { color: var(--quiet); }
+  .link { user-select: all; -webkit-user-select: all; font-family: ui-monospace, monospace; font-size: 12px; }
+  [hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) { .track div { transition: none; } }
+</style>
+<main>
+  <section id="wait" class="wait" hidden>
+    <div id="wait-text" role="status">Making the picture</div>
+    <div class="track" id="track"><div id="bar"></div></div>
+  </section>
+  <section id="done" hidden>
+    <img id="picture" crossorigin="anonymous" alt="">
+    <div class="row">
+      <button type="button" id="save">Save</button>
+      <button type="button" id="share">Share</button>
+      <button type="button" id="unshare" hidden>Stop sharing</button>
+      <span id="about" class="quiet"></span>
+    </div>
+    <div id="other" class="row" hidden>
+      <button type="button" id="smaller">Save as a smaller file</button>
+      <button type="button" id="open">Open in the browser</button>
+    </div>
+    <p id="link" class="link" hidden></p>
+  </section>
+  <section id="photos" hidden>
+    <label>Add photos<input id="file" type="file" accept="image/*" multiple></label>
+    <p class="quiet">Location and other hidden details are removed before a photo is stored.</p>
+    <div id="added"></div>
+    <p><button type="button" id="elsewhere" hidden>Add in the browser</button></p>
+  </section>
+  <p id="note" class="quiet" role="status" hidden></p>
+</main>
+<script>
+"use strict";
+const LONG_EDGE = 3072; // photos are reduced to this before they are sent
+const MAX_SEND = 11e6;
+const $ = (id) => document.getElementById(id);
+const waiting = new Map();
+let last = 0, can = {}, id = "", shown = null, started = false;
+
+// ---- Talking to the app that shows this panel ----
+const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+const ask = (method, params, ms = 120000) => new Promise((yes, no) => {
+  const n = ++last;
+  const timer = setTimeout(() => { waiting.delete(n); no(new Error("The app did not answer.")); }, ms);
+  waiting.set(n, { yes, no, timer });
+  post({ id: n, method, params });
+});
+async function tool(name, args) {
+  const result = await ask("tools/call", { name, arguments: args });
+  if (!result.isError && result.structuredContent) return result.structuredContent;
+  let message = "The server did not answer as expected.";
+  try { message = JSON.parse(result.content[0].text).message || message; } catch {}
+  throw Object.assign(new Error(message), { final: result.isError === true });
+}
+const resize = () => post({ method: "ui/notifications/size-changed", params: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } });
+new ResizeObserver(resize).observe(document.body);
+addEventListener("message", ({ source, data }) => {
+  if (source !== parent || !data || data.jsonrpc !== "2.0") return;
+  if (data.method === undefined) {
+    const call = waiting.get(data.id);
+    if (!call) return;
+    waiting.delete(data.id); clearTimeout(call.timer);
+    data.error ? call.no(new Error(data.error.message)) : call.yes(data.result || {});
+  } else if (data.method === "ui/notifications/tool-result") begin(data.params || {});
+  else if (data.method === "ui/notifications/host-context-changed") theme(data.params);
+  else if (data.id !== undefined) post({ id: data.id, result: {} });
+});
+const theme = (context) => { if (context?.theme) document.documentElement.style.colorScheme = context.theme; };
+
+// ---- Small helpers ----
+const show = (section) => { for (const name of ["wait", "done", "photos"]) $(name).hidden = name !== section; };
+const say = (text) => { $("note").textContent = text; $("note").hidden = !text; };
+const pause = (ms) => new Promise((go) => setTimeout(go, ms));
+const base64 = (blob) => new Promise((yes, no) => {
+  const reader = new FileReader();
+  reader.onload = () => yes(reader.result.split(",")[1]);
+  reader.onerror = () => no(new Error("The file could not be read."));
+  reader.readAsDataURL(blob);
+});
+function draw(source, width, height, edge, type, quality) {
+  const scale = Math.min(1, edge / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise((yes, no) => canvas.toBlob((blob) => blob ? yes(blob) : no(new Error("No copy could be made.")), type, quality));
+}
+
+// ---- One picture ----
+function begin(result) {
+  if (started) return;
+  started = true;
+  const value = result.structuredContent || {};
+  if (value.add_photos) { show("photos"); return; }
+  if (!value.picture_id) {
+    let message = "No picture was made.";
+    try { message = JSON.parse(result.content[0].text).message || message; } catch {}
+    show(""); say(message);
+    return;
+  }
+  id = value.picture_id;
+  follow();
+}
+async function follow() {
+  let misses = 0;
+  for (;;) {
+    let now;
+    try { now = await tool("panel_status", { picture_id: id }); misses = 0; }
+    catch (error) {
+      if (error.final || ++misses > 4) { show(""); say(error.message); return; }
+      await pause(3000 * misses);
+      continue;
+    }
+    if (now.status === "failed") { show(""); say(now.message); return; }
+    if (now.status === "done") { finished(now); return; }
+    show("wait");
+    $("wait-text").textContent = `Making the picture${now.model ? ` with ${now.model}` : ""}, ${now.seconds} s`;
+    $("bar").style.width = `${Math.round(95 * (1 - Math.exp(-now.seconds / 30)))}%`;
+    await pause(now.seconds < 60 ? 2000 : 5000);
+  }
+}
+function finished(now) {
+  shown = now;
+  const first = $("picture");
+  first.alt = now.title;
+  first.className = now.media_type === "image/jpeg" ? "" : "clear";
+  const fresh = async () => (await tool("panel_status", { picture_id: id })).url;
+  if (now.small_url) {
+    // The small copy stays on screen until the full picture takes its place. The same
+    // element goes in, because the picture may not be cached and would be fetched twice.
+    first.onload = first.onerror = () => {
+      show("done"); resize();
+      $("save").disabled = true; say("Loading the full picture");
+      const full = new Image();
+      full.id = "picture"; full.alt = now.title; full.crossOrigin = "anonymous";
+      const ready = () => { $("save").disabled = false; if ($("note").textContent === "Loading the full picture") say(""); };
+      let retried = false;
+      full.onload = () => { first.replaceWith(full); ready(); sharing(shown.shared_until); resize(); };
+      full.onerror = async () => {
+        if (!retried) { retried = true; try { full.src = await fresh(); return; } catch {} }
+        ready(); say("Only the small copy could be loaded.");
+      };
+      full.src = now.url;
+    };
+    first.src = now.small_url;
+  } else {
+    let retried = false;
+    first.onload = () => { first.className = ""; show("done"); resize(); if (now.needs_small) small(first); };
+    first.onerror = async () => {
+      if (!retried) { retried = true; try { first.src = await fresh(); return; } catch {} }
+      show(""); say("The picture could not be loaded.");
+    };
+    first.src = now.url;
+  }
+  $("about").textContent = [now.model, now.size, now.cost_usd === undefined ? "" : `US$${now.cost_usd.toFixed(3)}`].filter(Boolean).join(" · ");
+  sharing(now.shared_until);
+}
+async function small(image) {
+  try {
+    const copy = await draw(image, image.naturalWidth, image.naturalHeight, 1024, "image/jpeg", 0.85);
+    await tool("panel_small", { picture_id: id, data: await base64(copy) });
+  } catch { /* Claude is told that there is no small copy yet. */ }
+}
+function sharing(until) {
+  $("unshare").hidden = !until;
+  $("share").textContent = until ? "New link" : "Share";
+  if (until) say(`Shared until ${new Date(until).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`);
+}
+async function busy(button, work) {
+  button.disabled = true;
+  try { await work(); } catch (error) { say(error.message); } finally { button.disabled = false; }
+}
+async function openFull() {
+  const fresh = await tool("panel_status", { picture_id: id });
+  const result = await ask("ui/open-link", { url: fresh.url });
+  say(result.isError ? "The app did not open it." : "Opened in your browser. Save it from there within ten minutes.");
+}
+async function handOver(blob, ending) {
+  const name = `${shown.title.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/ +/g, " ").trim() || "picture"}.${ending}`;
+  const resource = { uri: `file:///${encodeURIComponent(name)}`, mimeType: blob.type, blob: await base64(blob) };
+  const result = await ask("ui/download-file", { contents: [{ type: "resource", resource }] });
+  if (result.isError) throw new Error("not saved");
+  $("other").hidden = true;
+  say("Saved.");
+}
+// An app may refuse a large file, and says the same when the user cancels. So
+// the other ways are offered and never started by themselves.
+async function save(make) {
+  try { await make(); }
+  catch {
+    $("other").hidden = false;
+    $("smaller").hidden = seeThrough($("picture"));
+    say("It was not saved. If you did not cancel it, try one of these.");
+  }
+}
+function seeThrough(image) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext("2d");
+  context.drawImage(image, 0, 0, 64, 64);
+  return context.getImageData(0, 0, 64, 64).data.some((value, n) => n % 4 === 3 && value < 255);
+}
+$("save").onclick = () => busy($("save"), async () => {
+  if (!can.downloadFile) { await openFull(); return; }
+  say("Fetching the full picture");
+  await save(async () => {
+    const fresh = await tool("panel_status", { picture_id: id });
+    const response = await fetch(fresh.url);
+    if (!response.ok) throw new Error("not fetched");
+    const blob = new Blob([await response.arrayBuffer()], { type: fresh.media_type });
+    await handOver(blob, { "image/png": "png", "image/webp": "webp" }[fresh.media_type] || "jpg");
+  });
+});
+$("smaller").onclick = () => busy($("smaller"), () => save(async () => {
+  const image = $("picture"), wide = image.naturalWidth, high = image.naturalHeight;
+  // Safari on a phone draws no more than 16.7 million points at once.
+  const edge = Math.floor(Math.max(wide, high) * Math.min(1, Math.sqrt(16.7e6 / (wide * high))));
+  await handOver(await draw(image, wide, high, edge, "image/jpeg", 0.9), "jpg");
+}));
+$("open").onclick = () => busy($("open"), openFull);
+$("share").onclick = () => busy($("share"), async () => {
+  const made = await tool("share_picture", { picture_id: id });
+  $("link").textContent = made.link;
+  $("link").hidden = false;
+  sharing(made.works_until);
+  try { await navigator.clipboard.writeText(made.link); $("note").textContent += " Link copied."; }
+  catch { $("note").textContent += " Tap the link to select it, then copy it."; }
+});
+$("unshare").onclick = () => busy($("unshare"), async () => {
+  await tool("stop_sharing", { picture_id: id });
+  $("link").hidden = true;
+  sharing(null);
+  say("The link no longer works.");
+});
+
+// ---- The user's own photos ----
+// Drawing a photo afresh leaves everything but the picture behind. The server cleans it again.
+const names = [];
+$("file").onchange = async () => {
+  const files = [...$("file").files];
+  $("file").value = "";
+  $("file").disabled = true;
+  for (const file of files) {
+    const line = document.createElement("p");
+    line.textContent = `${file.name}: preparing`;
+    $("added").append(line);
+    try {
+      let picture;
+      try { picture = await createImageBitmap(file); }
+      catch { throw new Error("this app cannot open that kind of file. Nothing was stored."); }
+      let copy = null;
+      if (file.type === "image/png" || file.type === "image/webp") copy = await draw(picture, picture.width, picture.height, LONG_EDGE, "image/png");
+      if (!copy || copy.size > MAX_SEND) copy = await draw(picture, picture.width, picture.height, LONG_EDGE, "image/jpeg", 0.92);
+      if (copy.size > MAX_SEND) throw new Error("too large.");
+      line.textContent = `${file.name}: sending`;
+      const name = (file.name.replace(/\.[^.]*$/, "").trim() || "Photo").slice(0, 80);
+      const place = await tool("panel_open_upload", { title: name });
+      let sent = false;
+      try { const response = await fetch(place.url, { method: "POST", body: copy }); sent = response.ok; } catch {}
+      if (!sent) await tool("panel_photo", { picture_id: place.picture_id, data: await base64(copy) });
+      line.textContent = `${file.name}: added`;
+      names.push({ title: name, picture_id: place.picture_id });
+    } catch (error) { line.textContent = `${file.name}: ${error.message}`; }
+  }
+  $("file").disabled = false;
+  tellClaude();
+};
+function tellClaude() {
+  if (names.length === 0) return;
+  say(`Tell Claude what to do with ${names.length === 1 ? "it." : "them."}`);
+  if (can.updateModelContext) {
+    ask("ui/update-model-context", { content: [{ type: "text", text: `The user added these photos to the picture store: ${JSON.stringify(names)}` }] }).catch(() => {});
+  }
+}
+// Some apps do not let a panel open the file chooser, and a panel cannot tell.
+$("elsewhere").onclick = () => busy($("elsewhere"), async () => {
+  const name = `Photo ${new Date().toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
+  const place = await tool("panel_open_upload", { title: name });
+  const result = await ask("ui/open-link", { url: place.url });
+  if (result.isError) throw new Error("The app did not open the page.");
+  say("Choose the photo on the page that opened, then come back here.");
+  for (const until = Date.now() + 600000; Date.now() < until;) {
+    await pause(3000);
+    let now;
+    try { now = await tool("panel_status", { picture_id: place.picture_id }); } catch (error) { if (error.final) throw error; continue; }
+    if (now.status === "failed") throw new Error(now.message);
+    if (now.status === "done") { names.push({ title: name, picture_id: place.picture_id }); tellClaude(); return; }
+  }
+  say("The page has run out. Press the button for a new one.");
+});
+
+ask("ui/initialize", { appInfo: { name: "imaginate", version: "1" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then((result) => {
+  can = result.hostCapabilities || {};
+  $("elsewhere").hidden = !can.openLinks;
+  theme(result.hostContext);
+  post({ method: "ui/notifications/initialized", params: {} });
+  resize();
+});
+</script>
+</html>

@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "imaginate",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Security invariant: Workers observability and log push stay off.
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false },
+    "traces": { "enabled": false }
+  },
+  "logpush": false,
+  // Replaced at deploy time with the deployed commit.
+  "vars": { "COMMIT": "dev" },
+  // Sign-in state and tokens. No resource ID or bucket name is written here:
+  // Wrangler creates each resource on the first deploy and links it by
+  // binding name. The OAuth library requires this exact binding name.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // The index of pictures, share links, settings and the call log.
+  "d1_databases": [{ "binding": "DB", "database_name": "imaginate-index", "migrations_dir": "migrations" }],
+  // The pictures. Private: the bucket has no public address, and only this Worker reads it.
+  "r2_buckets": [{ "binding": "PICTURES" }],
+  // Makes the small copies that Claude looks at.
+  "images": { "binding": "IMAGES" },
+  // One object per picture being made. It makes the model call in the background.
+  "durable_objects": { "bindings": [{ "name": "JOBS", "class_name": "PictureJob" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PictureJob"] }],
+  // Once a day: expired share links, abandoned uploads, and pictures past the owner's own time limit.
+  "triggers": { "crons": ["17 3 * * *"] }
+  // Secrets are set with `wrangler secret put` and are not listed here, so a
+  // first deploy works before they exist. Their types are in src/env.d.ts.
+}

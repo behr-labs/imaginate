@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Add a photo</title>
+<style nonce="NONCE">
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 15vh auto 0; max-width: 26rem; padding: 0 1rem; }
+  input { font: inherit; max-width: 100%; }
+</style>
+<h1>Add a photo</h1>
+<p>It goes to your own picture store. Location and other hidden details are removed first.</p>
+<p><input id="file" type="file" accept="image/*" aria-label="Choose a photo"></p>
+<p id="note" role="status"></p>
+<script nonce="NONCE">
+"use strict";
+const say = (text) => { document.getElementById("note").textContent = text; };
+const input = document.getElementById("file");
+input.onchange = async () => {
+  const [file] = input.files;
+  if (!file) return;
+  input.disabled = true;
+  say("Sending");
+  try {
+    let picture;
+    try { picture = await createImageBitmap(file); }
+    catch { throw new Error("This browser cannot open that kind of file. Nothing was stored."); }
+    const scale = Math.min(1, 3072 / Math.max(picture.width, picture.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(picture.width * scale));
+    canvas.height = Math.max(1, Math.round(picture.height * scale));
+    canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const encode = (type) => new Promise((done) => canvas.toBlob(done, type, 0.92));
+    let copy = /png|webp/.test(file.type) ? await encode("image/png") : null;
+    if (!copy || copy.size > 11e6) copy = await encode("image/jpeg");
+    if (!copy) throw new Error("No copy could be made. Nothing was stored.");
+    const response = await fetch(location.href, { method: "POST", body: copy });
+    if (!response.ok) throw new Error("It was not stored. This page may have run out: ask for a new one in the chat.");
+    say("Added. Close this page and go back to the chat.");
+  } catch (error) {
+    say(error.message);
+    input.disabled = false;
+    input.value = "";
+  }
+};
+</script>
+</html>
