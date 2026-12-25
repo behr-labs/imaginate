@@ -127,6 +127,15 @@ describe("making a picture", () => {
         allow_safety_retention: ["gpt-image"],
       }),
     };
+    // Its price is a guess above the limit, so the first one is asked about. Then the real cost decides.
+    const first = { prompt: PROMPT, title: "Heron", model: "gpt-image" };
+    expect((await tool("make_picture", first)).value.error).toBe("needs_confirmation");
+    // A reported cost of nothing does not switch the question off.
+    world.modelReply = () => reply({ usage: { cost: 0 } });
+    await made({ model: "gpt-image", confirmed: true });
+    expect((await tool("make_picture", first)).value.error).toBe("needs_confirmation");
+    world.modelReply = () => reply();
+    await made({ model: "gpt-image", confirmed: true });
     await made({ model: "gpt-image", ratio: "16:9" });
     expect(sent()).toEqual({
       model: "openai/gpt-image-2.6-sunburst",

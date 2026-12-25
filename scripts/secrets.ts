@@ -1,4 +1,4 @@
-// Sets the Worker secrets. Prints nothing on success.
+// Sets the Worker secrets. Prints only the name of a secret it asks for.
 //
 // For each secret: if secrets.json in the private folder maps its name to a reference of
 // the form op://vault/item/field, the value is read with the 1Password CLI
@@ -23,7 +23,8 @@ const references = loadReferences();
 for (const name of PROVIDED) {
   const reference = references[name];
   if (reference === undefined) {
-    // No reference: let Wrangler ask, with its own hidden prompt.
+    // No reference: let Wrangler ask, with its own hidden prompt, which does not say for what.
+    console.log(`\nNow paste ${name}:`);
     if (interactive([...WRANGLER, "secret", "put", name]) !== 0) {
       fail(`secrets: wrangler could not set ${name}.`);
     }

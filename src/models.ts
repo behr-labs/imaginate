@@ -12,8 +12,7 @@ import type { UserConfig } from "./config/schema.ts";
 export const SIZES = ["1K", "2K", "4K"] as const;
 export type Size = (typeof SIZES)[number];
 
-export const QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
-export type Quality = (typeof QUALITIES)[number];
+export type Quality = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Model {
   /** OpenRouter's name for the model. */
@@ -122,8 +121,9 @@ export const BUILT_IN_MODELS: Readonly<Record<string, Model>> = {
     transparent: true,
     quality: "high",
     keeps_for_safety: true,
-    // OpenAI charges by the token and publishes no price for a picture: a guess, on the high side.
-    usd: { any: 0.2 },
+    // OpenAI charges by the token and publishes no price for a picture. This is a guess, set above the default
+    // limit for asking first; once a picture has been made here, the most one has cost is used instead.
+    usd: { any: 0.3 },
   },
 };
 

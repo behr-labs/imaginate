@@ -69,7 +69,8 @@ export async function guide(context: ToolContext) {
       ...(zeroRetention(context.config, key)
         ? {}
         : {
-            provider_may_keep: "The provider may keep the prompt and pictures for a time, for safety checks.",
+            provider_may_keep:
+              "The provider may keep the prompt and pictures for a time, for safety checks. For private material use another model, unless the user chose this one.",
           }),
       likely_usd: model.usd,
       measured_here: averages
@@ -140,7 +141,9 @@ export async function make(context: ToolContext, input: MakeInput) {
     await store.finished(id);
   }
 
-  const likely = estimate(model, size);
+  // The most it has cost here says more than the figure in the model table. A cost of nothing says nothing.
+  const measured = (await store.averages()).find((row) => row.model === key && row.size === size);
+  const likely = measured?.highest || estimate(model, size);
   if (input.confirmed !== true && (settings.always_ask || (likely ?? 0) > settings.confirm_over_usd)) {
     throw new PictureError("needs_confirmation");
   }

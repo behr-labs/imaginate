@@ -55,7 +55,8 @@ chat asks for.
 
 A picture from the first three costs roughly US$0.03 to US$0.11 at December 2026
 prices. OpenAI charges by the token and publishes no price for a picture, so the
-US$0.20 shown for `gpt-image` is a guess. The panel shows what each one really cost.
+US$0.30 shown for `gpt-image` is a guess, set so that Claude asks first. After
+your first picture with it, the most one has cost you is used instead. The panel shows what each one really cost.
 
 ## Install
 

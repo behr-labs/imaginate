@@ -346,14 +346,22 @@ export class Store {
   }
 
   /** What each model has really cost and taken here, by size. */
-  async averages(): Promise<{ model: string; size: string | null; usd: number | null; seconds: number }[]> {
+  async averages(): Promise<
+    { model: string; size: string | null; usd: number | null; highest: number | null; seconds: number }[]
+  > {
     const { results } = await this.#db
       .prepare(
-        "SELECT model, size, AVG(cost_usd) AS usd, AVG(latency_ms) / 1000.0 AS seconds FROM calls " +
+        "SELECT model, size, AVG(cost_usd) AS usd, MAX(cost_usd) AS highest, AVG(latency_ms) / 1000.0 AS seconds FROM calls " +
           "WHERE owner = ? AND status = 'done' AND created_at > ? GROUP BY model, size",
       )
       .bind(this.owner, Date.now() - 90 * 86_400_000)
-      .all<{ model: string; size: string | null; usd: number | null; seconds: number }>();
+      .all<{
+        model: string;
+        size: string | null;
+        usd: number | null;
+        highest: number | null;
+        seconds: number;
+      }>();
     return results;
   }
 
