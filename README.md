@@ -12,6 +12,7 @@ their own copy: there is no shared service.
 
 - **Claude picks the model for the job.** It says which one, why and the likely cost, then goes ahead. Name a model and yours is used. Ask "which model suits this?" and you get an answer and no picture.
 - **A picture is made in the background.** A panel in the chat shows progress and then the full picture, with **Save** and **Share**.
+- **Ask for several versions and choose.** Up to four appear side by side, from one model or from several. Pick one and Claude goes on from it; the others are kept.
 - **An edit starts from the full picture**, and the earlier version is kept.
 - **Your own photos can be used.** A panel takes them from your computer or phone. Location and other hidden details are removed before anything is stored.
 - **Reference sets** keep a product, a person or a style under a name, so that you do not send the same pictures each time.
@@ -23,6 +24,7 @@ their own copy: there is no shared service.
 | -------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `picture_guide`                              | The models, what each is good at and costs, your settings, presets and reference sets. |
 | `make_picture`                               | Makes or edits a picture. Returns at once; the panel follows it. **Costs money.**      |
+| `make_versions`                              | Makes two to four versions side by side, to choose from. **Costs money for each.**     |
 | `look_at_picture`                            | Lets Claude see a picture, to check it.                                                |
 | `show_picture`                               | Puts an earlier picture back in the chat.                                              |
 | `list_pictures`                              | Finds earlier pictures and photos by title and date.                                   |
@@ -33,7 +35,7 @@ their own copy: there is no shared service.
 | `save_reference_set`, `delete_reference_set` | Keeps a named group of reference pictures.                                             |
 | `change_settings`                            | Changes the everyday settings.                                                         |
 
-Leave `make_picture`, `delete_picture`, `share_picture` and `change_settings`
+Leave `make_picture`, `make_versions`, `delete_picture`, `share_picture` and `change_settings`
 on "ask first" in Claude's connector settings if you want to approve each one.
 
 ### The models
@@ -80,7 +82,7 @@ read or change them, so nothing said in a chat can either.
 | `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model).                         |
 | `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                                         |
 | `allow_safety_retention` | none    | Model keys excepted from that rule: see [Allowing GPT Image](INSTALL.md#allowing-gpt-image). |
-| `max_running`            | 3       | Pictures one account may have in progress.                                                   |
+| `max_running`            | 4       | Pictures one account may have in progress. It also caps how many versions one request makes. |
 | `timeout_s`              | 300     | How long one model call may take, up to 600.                                                 |
 
 **Everyday settings** are kept on the server, one set for each account, and

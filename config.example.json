@@ -4,6 +4,6 @@
   "extra_models": {},
   "require_zero_retention": true,
   "allow_safety_retention": [],
-  "max_running": 3,
+  "max_running": 4,
   "timeout_s": 300
 }

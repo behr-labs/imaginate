@@ -22,6 +22,8 @@ export const MESSAGES = {
   too_many_presets: "There are already 30 presets of your own. Remove one first.",
   too_many_sets: "There are already 50 reference sets. Delete one first.",
   too_many_running: "Too many pictures are being made at the moment. Wait for one to finish, then ask again.",
+  too_many_versions:
+    "This server is set to make fewer pictures at a time than that, so nothing was made. Ask for fewer versions. picture_guide says how many.",
   needs_confirmation:
     "Nothing was made. This costs more than the user's limit, or the user wants to be asked each time. Tell the user the model, the reason and the likely cost. Call again with confirmed: true only after they say yes.",
   refused: "The model refused this request or could not make a picture from it.",

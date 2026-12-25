@@ -5,6 +5,16 @@ connector is affected.
 
 ## Unreleased
 
+Added `make_versions`: two to four versions of a picture at the same time, from
+one model or shared out among several. The panel shows them side by side, and
+"Use this one" tells Claude which to go on from. The cost limit counts all of
+them together. They are made in 2K where the model offers sizes, so the one
+chosen can be used as it is. `max_running` is now 4 unless the configuration
+file says otherwise.
+
+Skill: upload it again. Connector: deploy again, nothing to redo in claude.ai,
+but open a new chat to see the new tool.
+
 Fixed: a picture was thrown away when its provider sent a large amount of its
 own data beside it, as GPT Image does. `gpt-image` is now shown at about
 US$0.05, from what a real one cost, so Claude no longer stops to ask first.

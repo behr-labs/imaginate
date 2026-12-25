@@ -26,6 +26,16 @@ export interface Picture {
   readonly error: string | null;
   readonly created_at: number;
   readonly ended_at: number | null;
+  /** Versions of one picture that were asked for together share a group and are numbered from 1. */
+  readonly group_id: string | null;
+  readonly version: number | null;
+  readonly chosen: number;
+}
+
+/** Where a picture stands among versions that were asked for together. */
+export interface Place {
+  readonly group: string;
+  readonly version: number;
 }
 
 /** What a job needs to know. Kept in the picture's own folder, and deleted with it. */
@@ -37,6 +47,8 @@ export interface JobSpec {
   readonly transparent: boolean;
   readonly edit_of: string | null;
   readonly references: readonly Reference[];
+  /** Send every reference reduced, the picture being edited too: several jobs hold a copy at once. */
+  readonly small_references?: boolean | undefined;
 }
 
 export const ROLES = ["object", "person", "style"] as const;
@@ -64,6 +76,13 @@ export const MAX_SETS = 50;
 const FILES = ["full", "small", "spec", "reply"] as const;
 type File = (typeof FILES)[number];
 
+/** A job that has run out of time never says so itself. */
+function asItIs(row: Picture): Picture {
+  return row.status === "working" && row.created_at < Date.now() - LOST_AFTER_MS
+    ? { ...row, status: "failed", error: "lost" }
+    : row;
+}
+
 export class Store {
   readonly #db: D1Database;
   readonly #files: R2Bucket;
@@ -86,10 +105,27 @@ export class Store {
       .prepare("SELECT * FROM pictures WHERE owner = ? AND id = ?")
       .bind(this.owner, id)
       .first<Picture>();
-    if (row?.status === "working" && row.created_at < Date.now() - LOST_AFTER_MS) {
-      return { ...row, status: "failed", error: "lost" };
+    return row === null ? null : asItIs(row);
+  }
+
+  /** The versions that were asked for together and still exist, in order. */
+  async group(group: string): Promise<Picture[]> {
+    const { results } = await this.#db
+      .prepare("SELECT * FROM pictures WHERE owner = ? AND group_id = ? ORDER BY version")
+      .bind(this.owner, group)
+      .all<Picture>();
+    if (results.length === 0) {
+      throw new PictureError("not_found");
     }
-    return row;
+    return results.map(asItIs);
+  }
+
+  /** Notes which version the user wants to go on with, in place of any chosen before. */
+  async choose(id: string, group: string): Promise<void> {
+    await this.#db
+      .prepare("UPDATE pictures SET chosen = (id = ?) WHERE owner = ? AND group_id = ?")
+      .bind(id, this.owner, group)
+      .run();
   }
 
   async get(id: string): Promise<Picture> {
@@ -140,16 +176,33 @@ export class Store {
   }
 
   /** Records a picture that is about to be made. The words of the request go to the bucket, not the index. */
-  async begin(id: string, title: string, spec: JobSpec, estimate: number | null): Promise<void> {
+  async begin(
+    id: string,
+    title: string,
+    spec: JobSpec,
+    estimate: number | null,
+    place?: Place,
+  ): Promise<void> {
     await this.#files.put(this.#key(id, "spec"), JSON.stringify(spec));
     const now = Date.now();
     await this.#db.batch([
       this.#db
         .prepare(
-          "INSERT INTO pictures (id, owner, kind, status, title, model, size, ratio, parent_id, created_at) " +
-            "VALUES (?, ?, 'made', 'working', ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO pictures (id, owner, kind, status, title, model, size, ratio, parent_id, created_at, group_id, version) " +
+            "VALUES (?, ?, 'made', 'working', ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(id, this.owner, title, spec.model, spec.size, spec.ratio, spec.edit_of, now),
+        .bind(
+          id,
+          this.owner,
+          title,
+          spec.model,
+          spec.size,
+          spec.ratio,
+          spec.edit_of,
+          now,
+          place?.group ?? null,
+          place?.version ?? null,
+        ),
       this.#db
         .prepare(
           "INSERT INTO calls (picture_id, owner, model, size, reference_count, status, estimate_usd, created_at) " +

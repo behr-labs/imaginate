@@ -258,6 +258,7 @@ export async function migrate(db: D1Database): Promise<void> {
   const files = [
     await import("../migrations/0001_index.sql?raw"),
     await import("../migrations/0002_failed_replies.sql?raw"),
+    await import("../migrations/0003_versions.sql?raw"),
   ];
   const statements = files
     .map((file) => file.default)
