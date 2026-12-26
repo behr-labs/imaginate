@@ -438,6 +438,36 @@ describe("links", () => {
       expect((await call(world, `/p/${bad}`)).status, bad).toBe(404);
     }
   });
+
+  it("signs and accepts nothing when the secret is missing or empty", async () => {
+    const id = await made();
+    const permit = { use: "see", owner: String(ALLOWED_ID), id, expires: Date.now() + 60_000 } as const;
+    // The key anyone could work out: the one derived from no secret at all.
+    const text = new TextEncoder();
+    const nothing = await crypto.subtle.importKey("raw", new Uint8Array(0), "HKDF", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new Uint8Array(32),
+        info: text.encode("imaginate panel links v1"),
+      },
+      nothing,
+      { name: "HMAC", hash: "SHA-256", length: 256 },
+      false,
+      ["sign"],
+    );
+    const body = text.encode(JSON.stringify([permit.use, permit.owner, permit.id, permit.expires]));
+    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, body));
+    const url = { alphabet: "base64url", omitPadding: true } as const;
+    const forged = `${body.toBase64(url)}.${signature.toBase64(url)}`;
+
+    for (const secret of [undefined, ""]) {
+      const without = { ...world, env: { ...world.env, GITHUB_CLIENT_SECRET: secret as string } };
+      expect((await call(without, `/p/${forged}`)).status, String(secret)).toBe(404);
+      await expect(signPermit(permit, secret as string)).rejects.toThrow("no secret");
+    }
+  });
 });
 
 describe("photos", () => {
