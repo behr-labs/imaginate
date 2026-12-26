@@ -5,6 +5,13 @@ connector is affected.
 
 ## Unreleased
 
+Fixed: with the GitHub client secret missing, not only empty, the short-lived
+picture and upload addresses were signed with a key anyone could work out. The
+server now refuses to sign or accept one. A server with its secrets set was
+never affected.
+
+Skill: unchanged. Connector: deploy again, nothing to redo in claude.ai.
+
 Added `make_versions`: two to four versions of a picture at the same time, from
 one model or shared out among several. The panel shows them side by side, and
 "Use this one" tells Claude which to go on from. The cost limit counts all of

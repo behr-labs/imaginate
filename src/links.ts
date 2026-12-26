@@ -20,7 +20,8 @@ const encoder = new TextEncoder();
 
 /** The signing key. It is derived, so there is no fourth secret to set, and it is of no use for anything else. */
 async function signingKey(secret: string): Promise<CryptoKey> {
-  if (secret === "") {
+  // A secret that was never set arrives as undefined, whatever its type says, and would encode to an empty key.
+  if (!secret) {
     throw new Error("no secret to derive the link key from");
   }
   const base = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
