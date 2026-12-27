@@ -1,12 +1,11 @@
-// Schema for the USER_CONFIG secret: the protected settings. They decide who
-// may sign in, which models and providers may be called, and the retention
-// rule, so they change only through a file uploaded from the deployer's
-// computer (`scripts/config.ts`). No tool can read or change them. Everyday
-// settings, which a tool can change, are in src/settings.ts.
+// Schema for the USER_CONFIG secret: the protected settings. They decide
+// which models and providers may be called, and the retention rule, so they
+// change only through a file uploaded from the deployer's computer
+// (`scripts/config.ts`). No tool can read or change them. Who may sign in is in
+// access.ts. Everyday settings, which a tool can change, are in src/settings.ts.
 //
 // Fail closed: an unknown key, a wrong type or malformed JSON is an error, and
-// the Worker refuses to serve. A missing or empty value means "all defaults",
-// which includes an empty sign-in allowlist that refuses everyone.
+// the Worker refuses to serve. A missing or empty value means "all defaults".
 
 import { z } from "zod";
 
@@ -36,8 +35,9 @@ const model = z.strictObject({
 });
 
 export const userConfigSchema = z.strictObject({
-  // For the GitHub sign-in only. With an ACCESS_CONFIG it is not read and lets nobody in.
-  allowed_github_ids: z.array(z.number().int().positive()).max(100).default([]),
+  // Not read, and lets nobody in. Versions that signed people in through GitHub kept their list
+  // here, so it is still accepted: a file from then must not stop the server.
+  allowed_github_ids: z.unknown().optional(),
   // Keys from src/models.ts or `extra_models`. Left out: all of them.
   allowed_models: z.array(key).min(1).max(30).optional(),
   extra_models: z.record(key, model).default({}),

@@ -1,5 +1,4 @@
-// Request routing for a deployment behind Cloudflare Access: one that has an
-// ACCESS_CONFIG (index.ts chooses).
+// Request routing. Cloudflare Access is the only sign-in.
 //
 // The four addresses in files.ts (/p, /t, /u and /s) carry their own
 // permission, because a panel and the holder of a share link cannot sign in.
