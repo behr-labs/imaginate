@@ -3,7 +3,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { AccessSession } from "../src/access.ts";
-import { handleAccessRequest } from "../src/access-app.ts";
+import worker from "../src/index.ts";
 
 export const ORIGIN = "https://worker.example";
 export const AUD = "a1".repeat(32);
@@ -76,7 +76,7 @@ export function neverReplies(init?: RequestInit): Promise<Response> {
   });
 }
 
-/** One request. Without a session it is a request that did not come through a sign-in. */
+/** One request, through the Worker's own entry point. Without a session it is a request that did not come through a sign-in. */
 export async function call(
   world: World,
   path: string,
@@ -85,8 +85,11 @@ export async function call(
 ): Promise<Response> {
   const ctx = createExecutionContext();
   Object.defineProperty(ctx, "access", { value: session });
-  const response = await handleAccessRequest(
-    new Request(`${ORIGIN}${path}`, { redirect: "manual", ...init }),
+  const response = await worker.fetch(
+    new Request<unknown, IncomingRequestCfProperties>(`${ORIGIN}${path}`, {
+      redirect: "manual",
+      ...(init as RequestInit<IncomingRequestCfProperties>),
+    }),
     world.env,
     ctx,
   );

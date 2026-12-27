@@ -484,8 +484,8 @@ public paths are saved.
 1. With the new code checked out, run `just secrets LINK_KEY`. The running version does not use it yet.
 2. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
    the old connector.
-3. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
-   the number you have in `allowed_github_ids`. Run `just access`.
+3. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`,
+   in quotes: the number you have in `allowed_github_ids`. Run `just access`.
 4. Run `just deploy`, then the checks in step 6. Reload any chat that has a panel open.
 5. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
    earlier pictures. If it shows none, `owner` is not the right number: correct it and run

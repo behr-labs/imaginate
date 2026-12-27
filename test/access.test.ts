@@ -181,6 +181,17 @@ describe("the panel's addresses", () => {
   });
 });
 
+describe("a broken USER_CONFIG", () => {
+  it("stops everything, the file routes included", async () => {
+    const world = makeWorld({ allow_everyone: true });
+    for (const path of ["/mcp", "/health", "/s/x", "/p/x"]) {
+      const response = await call(world, path, {}, signedIn());
+      expect(response.status, path).toBe(500);
+      expect(await response.json()).toMatchObject({ error: "server_misconfigured" });
+    }
+  });
+});
+
 describe("ACCESS_CONFIG", () => {
   const account = { email: EMAIL, owner: OWNER };
   it.each([
