@@ -174,7 +174,10 @@ try {
     console.log(
       "  Policy:            Allow, your own email address only. Never everyone, never a whole domain.",
     );
-    console.log("  Managed OAuth:     on, with these redirect addresses and no others:");
+    console.log("  Sign-in method:    one only, such as Cloudflare. Switch the emailed code off.");
+    console.log(
+      "  Managed OAuth:     on, localhost and loopback clients off, and only these redirect addresses:",
+    );
     for (const redirect of CLAUDE_REDIRECTS) {
       console.log(`                       ${redirect}`);
     }

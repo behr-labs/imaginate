@@ -7,7 +7,8 @@
 // 1Password CLI (`op read`) and piped straight into Wrangler. Otherwise
 // Wrangler's own hidden prompt asks for it.
 //
-// LINK_KEY: made here at random, so there is nothing to choose or keep. It
+// LINK_KEY: always made here at random, so there is nothing to choose or keep
+// and a reference to one is not read. It
 // signs the panel's ten-minute addresses. A new one ends the addresses that
 // are open now, and nothing else: share links and pictures are not signed.
 //

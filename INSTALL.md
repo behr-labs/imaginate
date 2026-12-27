@@ -127,14 +127,14 @@ dashboard, open Zero Trust, then Access controls, then Applications, and add a
 **self-hosted** application with these settings. Cloudflare renames things now
 and then; the meaning is what counts.
 
-| Setting                        | Value                                                                                                                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Destinations                   | Two: this Worker (production and preview URLs), so that every address it has is covered, and its `workers.dev` hostname as a public hostname, with no path                        |
-| Rule                           | One, Allow: your own email address. **Never "everyone", and never a whole domain**                                                                                                |
-| Sign-in method                 | One you trust. The Cloudflare one, limited to members of your account, needs nothing else. Switch the emailed code off                                                            |
-| Managed OAuth                  | On. Clients may register themselves, with Claude's two redirect addresses and no others: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` |
-| Localhost and loopback clients | Off                                                                                                                                                                               |
-| Lifetime                       | Access token 15 minutes, session 1 month                                                                                                                                          |
+| Setting                        | Value                                                                                                                                                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Destinations                   | Two: this Worker (production and preview URLs), so that every address it has is covered, and its `workers.dev` hostname as a public hostname, with no path                                            |
+| Rule                           | One, Allow: your own email address. **Never "everyone", and never a whole domain**                                                                                                                    |
+| Sign-in method                 | One only, and one that proves who owns an address: the server goes by the address it reports. The Cloudflare one, limited to members of your account, needs nothing else. Switch the emailed code off |
+| Managed OAuth                  | On. Clients may register themselves, with Claude's two redirect addresses and no others: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`                     |
+| Localhost and loopback clients | Off                                                                                                                                                                                                   |
+| Lifetime                       | Access token 15 minutes, session 1 month                                                                                                                                                              |
 
 Save it. Then open it again to edit it: only now does **Destinations > Manage
 public paths** appear, on the public hostname. Add exactly these four, apply,
@@ -474,17 +474,19 @@ delete them.
 
 Versions before 1.0.0 signed people in through GitHub. Nothing stored is moved or changed: pictures
 are filed under a name, which for those versions is the person's numeric GitHub user ID, so you tell
-the new version to use that same name. Do it in this order; until step 4 the old version keeps running.
+the new version to use that same name. The connector does not work between steps 3 and 6, a few
+minutes. Share links keep working, but for the moment in step 3 before the public paths are saved.
 
-1. Make the Access application as in step 4 above, but **do not save it with the Worker or its hostname
-   as a destination until you are ready to switch**: from that moment the old connector is refused.
-2. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
-   the number you have in `allowed_github_ids`.
-3. With the new code checked out, run `just access` and `just secrets LINK_KEY`. The old version ignores
-   both. Note the version that is running: `npx --no-install wrangler versions list`.
-4. Finish the Access application, with its four public paths, then `just deploy`.
-5. Run the checks in step 6. Remove the connector in claude.ai and add it again (step 7). Check that
-   `list_pictures` shows your earlier pictures.
+1. Note the version that is running, for going back: `npx --no-install wrangler versions list`.
+2. With the new code checked out, run `just secrets LINK_KEY`. The old version ignores it.
+3. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
+   the old connector.
+4. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
+   the number you have in `allowed_github_ids`. Run `just access`.
+5. Run `just deploy`, then the checks in step 6.
+6. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
+   earlier pictures. If it shows none, `owner` is not the right number: correct it and run
+   `just access` again. Nothing is lost by a wrong one.
 
 **Going back.** While the GitHub OAuth app, its two secrets and the KV namespace
 (`imaginate-oauth-kv`) still exist: delete the Access application, run

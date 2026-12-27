@@ -39,6 +39,10 @@ export async function identify(session: AccessSession | undefined, config: Acces
   if (typeof email !== "string" || email === "") {
     return { refused: "no_identity" };
   }
+  // Lower case turns a few foreign letters into plain ones, so an address with any other letter is nobody's here.
+  if (!/^[\x21-\x7e]+$/.test(email)) {
+    return { refused: "not_allowed" };
+  }
   const address = email.toLowerCase();
   const account = config.accounts.find((one) => one.email === address);
   return account === undefined ? { refused: "not_allowed" } : { owner: account.owner };

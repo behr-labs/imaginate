@@ -2,6 +2,6 @@
 # These are placeholders: never put a real value in this file.
 # There is no Cloudflare Access in front of a local run, so /mcp refuses every request there.
 OPENROUTER_API_KEY="<your-openrouter-key>"
-LINK_KEY="<any 32 or more random characters>"
+LINK_KEY="<32+ random characters>"
 # The JSON of your access file on one line, as `just access` would upload it (see access.example.json).
 ACCESS_CONFIG='{"aud":"0000000000000000000000000000000000000000000000000000000000000000","accounts":[{"email":"you@example.com","owner":"me"}]}'

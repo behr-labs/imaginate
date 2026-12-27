@@ -15,6 +15,9 @@ async function refusedWith(session: AccessSession | undefined, accessConfig?: un
   return message?.error;
 }
 
+/** Its first letter is the Kelvin sign, which lower case turns into a plain k. */
+const KELVIN = "\u212Aim@example.org";
+
 describe("the sign-in check", () => {
   it("lets the owner in, however the address is capitalised", async () => {
     expect((await rpc(makeWorld(), signedIn(), "tools/list")).response.status).toBe(200);
@@ -53,9 +56,24 @@ describe("the sign-in check", () => {
   });
 
   it("refuses anyone Access lets through who is not on the list, look-alikes included", async () => {
-    for (const email of [OTHER_EMAIL, `x${EMAIL}`, `${EMAIL}.evil.example`, ` ${EMAIL}`, "example.org"]) {
+    for (const email of [
+      OTHER_EMAIL,
+      `x${EMAIL}`,
+      `${EMAIL}.evil.example`,
+      ` ${EMAIL}`,
+      "example.org",
+      KELVIN,
+    ]) {
       expect(await refusedWith(signedIn(email))).toBe("not_allowed");
     }
+  });
+
+  it("does not take a foreign letter for a plain one", async () => {
+    const listed = { aud: AUD, accounts: [{ email: "kim@example.org", owner: OWNER }] };
+    expect(
+      (await rpc(makeWorld({}, listed), signedIn("Kim@example.org"), "tools/list")).response.status,
+    ).toBe(200);
+    expect(await refusedWith(signedIn(KELVIN), listed)).toBe("not_allowed");
   });
 
   it("covers every address but the four file routes, and serves nothing beside /mcp and /health", async () => {
@@ -139,6 +157,10 @@ describe("ACCESS_CONFIG", () => {
     ["an empty list", JSON.stringify({ aud: AUD, accounts: [] })],
     ["a wildcard", JSON.stringify({ aud: AUD, accounts: [{ ...account, email: "*@example.org" }] })],
     ["a bare domain", JSON.stringify({ aud: AUD, accounts: [{ ...account, email: "example.org" }] })],
+    [
+      "an address with a foreign letter",
+      JSON.stringify({ aud: AUD, accounts: [{ ...account, email: KELVIN }] }),
+    ],
     ["without an owner", JSON.stringify({ aud: AUD, accounts: [{ email: EMAIL }] })],
     ["an owner that is a path", JSON.stringify({ aud: AUD, accounts: [{ ...account, owner: "a/../b" }] })],
     [

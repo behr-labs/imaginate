@@ -10,11 +10,12 @@ import { z } from "zod";
 import { ConfigError, problemsOf } from "./schema.ts";
 
 const account = z.strictObject({
-  /** The address Access reports for this person. Compared in lower case, as a whole. */
+  /** The address Access reports for this person. Plain letters only; compared in lower case, as a whole. */
   email: z
     .string()
     .max(254)
-    .regex(/^[^\s@*]+@[^\s@*]+$/)
+    .regex(/^[\x21-\x7e]+$/)
+    .regex(/^[^@*]+@[^@*]+$/)
     .toLowerCase(),
   /**
    * The name this person's pictures, settings and links are stored under. It
