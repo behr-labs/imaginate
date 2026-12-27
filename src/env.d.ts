@@ -1,16 +1,21 @@
 // Bindings that Wrangler's generated types do not know about.
 
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+
 declare global {
   interface Env {
     /** Worker secrets, set with `wrangler secret put`. */
     OPENROUTER_API_KEY: string;
-    /** A random value that signs the panel's ten-minute addresses. scripts/secrets.ts makes it. */
+    /** A random value that signs the panel's ten-minute addresses behind Access. scripts/secrets.ts makes it. */
     LINK_KEY: string;
-    /** JSON: the Access application and who may sign in. Without it nothing is served. */
+    /** JSON: the Access application and who may sign in. Setting it switches the GitHub sign-in off. */
     ACCESS_CONFIG?: string;
+    /** For the GitHub sign-in only. */
+    GITHUB_CLIENT_ID: string;
+    GITHUB_CLIENT_SECRET: string;
     /** Optional JSON settings. Missing or blank means all defaults. */
     USER_CONFIG?: string;
+    /** Injected by the OAuth provider for the sign-in routes. */
+    OAUTH_PROVIDER: OAuthHelpers;
   }
 }
-
-export {};

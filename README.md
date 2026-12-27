@@ -134,6 +134,10 @@ Four parties see something:
 8. A model call that was cut off is never repeated by itself, because it may have been charged.
 9. No secret is in the repository, in the Wrangler configuration or in terminal output.
 
+These describe a server behind Cloudflare Access, which is what the setup makes. A server set up
+before that signs people in through GitHub until you move it: see "Moving from the GitHub sign-in" in
+INSTALL.md. The two never run together, and the next version removes the older one.
+
 ### What this does not protect against
 
 - **The provider pin is a request, not a proof.** OpenRouter's image replies do not say which provider answered, so the server cannot check it, and its documentation of the image API does not mention the zero-retention field. Set the same rule in your OpenRouter account as well: there it applies to every call.

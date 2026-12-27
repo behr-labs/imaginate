@@ -6,8 +6,9 @@ chat. Model calls go through OpenRouter.
 
 ## Architecture
 
-- `src/index.ts`, `src/app.ts`: the entry point, the daily tidy-up and request routing. The four file routes need no sign-in; everything else, `GET /health` included, needs one.
+- `src/index.ts`, `src/access-app.ts`: the entry point, the daily tidy-up and request routing. The four file routes need no sign-in; everything else, `GET /health` included, needs one.
 - `src/access.ts`: who is asking. Cloudflare Access, in front of the Worker, runs the whole sign-in (its OAuth addresses and tokens included) and hands the result over in `ctx.access`. The Worker then checks the application's tag and the email against `ACCESS_CONFIG`. Check the email, never the tag alone: on a path Access was told to let through, there is a session with nobody in it. Never read a header for either. An address maps to an owner, the name everything of theirs is stored under.
+- `src/app.ts`, `src/auth.ts`, `src/github.ts`, `scripts/client.ts` and its files in `scripts/lib/`: the older GitHub sign-in. It runs only while no `ACCESS_CONFIG` is set, so that a deployment can move without a gap, and the next version deletes it. Add nothing to it. An `ACCESS_CONFIG` that is blank or broken must stay an error, never a way back to GitHub.
 - `src/mcp.ts`: the tools as a client sees them, and the panel resource. Stateless: a fresh server per request. `src/tools.ts` holds what they do, `src/instructions.ts` what every client is told.
 - `src/panel.html`: the panel, one file with no dependencies. Clients cache it by its address, so the address holds a hash of the file; any older address still answers, because old chats keep the one they were made with. A tool whose panel shows the picture returns no image, or clients show it twice.
 - `src/job.ts`: the Durable Object, one per picture. It makes one model call in an alarm. It notes that it is about to call before it calls, so an alarm that runs again records the picture as lost and never pays twice.

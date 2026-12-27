@@ -25,7 +25,7 @@ export function canSign(secret: string | undefined): boolean {
   return typeof secret === "string" && secret.length >= MIN_SECRET_CHARS;
 }
 
-/** The signing key, derived from the LINK_KEY secret for this one use. */
+/** The signing key, derived from the secret for this one use. */
 async function signingKey(secret: string): Promise<CryptoKey> {
   // A missing secret would encode to an empty key, which anyone could work out.
   if (!canSign(secret)) {

@@ -11,9 +11,7 @@
 // A stored file is served only as one of three picture types, with sniffing
 // off and a policy that lets it run nothing.
 
-import { isOwner } from "./access.ts";
 import { readCappedBody } from "./body.ts";
-import type { AccessConfig } from "./config/access.ts";
 import { PictureError } from "./errors.ts";
 import { readPermit, shareHash } from "./links.ts";
 import { findShare, Store } from "./store.ts";
@@ -76,7 +74,14 @@ function uploadPage(): Response {
   });
 }
 
-export async function handleFile(request: Request, env: Env, config: AccessConfig): Promise<Response> {
+export interface FileRules {
+  /** The secret that signed the panel's addresses. */
+  readonly linkKey: string;
+  /** True while someone on the sign-in list files their pictures under this name. */
+  readonly isOwner: (owner: string) => boolean;
+}
+
+export async function handleFile(request: Request, env: Env, rules: FileRules): Promise<Response> {
   const { pathname } = new URL(request.url);
   const route = pathname[1];
   const token = pathname.slice(3);
@@ -90,7 +95,7 @@ export async function handleFile(request: Request, env: Env, config: AccessConfi
     }
     const found = await findShare(env.DB, await shareHash(token));
     // A link of someone taken off the list stops working at once.
-    if (found === null || !isOwner(found.owner, config)) {
+    if (found === null || !rules.isOwner(found.owner)) {
       return gone(HEADERS);
     }
     return serveFull(new Store(env, found.owner), found.picture_id, HEADERS);
@@ -111,8 +116,8 @@ export async function handleFile(request: Request, env: Env, config: AccessConfi
     return new Response(null, { status: 405, headers: { ...PANEL_HEADERS, allow: allow.join(", ") } });
   }
   const use = route === "u" ? "upload" : route === "t" ? "small" : "see";
-  const permit = await readPermit(token, use, env.LINK_KEY, Date.now());
-  if (permit === null || !isOwner(permit.owner, config)) {
+  const permit = await readPermit(token, use, rules.linkKey, Date.now());
+  if (permit === null || !rules.isOwner(permit.owner)) {
     return gone(PANEL_HEADERS);
   }
   const store = new Store(env, permit.owner);

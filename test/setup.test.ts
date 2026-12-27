@@ -15,7 +15,7 @@ import {
 import { parseAccessConfig } from "../src/config/access.ts";
 import { ConfigError } from "../src/config/schema.ts";
 import { isFileRoute } from "../src/files.ts";
-import { AUD, EMAIL } from "./helpers.ts";
+import { AUD, EMAIL } from "./access-helpers.ts";
 
 // Every tag, name and address here is invented.
 

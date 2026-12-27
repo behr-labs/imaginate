@@ -42,6 +42,11 @@ secrets name="":
 access file="":
     node scripts/access.ts {{ quote(file) }}
 
+# Create an OAuth client for the older GitHub sign-in, print its client ID and save it. The next
+# version removes this. With an existing ID, save that one and make no client.
+client app="claude" id="":
+    node scripts/client.ts {{ quote(app) }} {{ quote(id) }}
+
 # Validate a config file and upload it as the USER_CONFIG secret.
 config file="":
     node scripts/config.ts {{ quote(file) }}

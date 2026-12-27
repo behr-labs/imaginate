@@ -472,31 +472,33 @@ delete them.
 
 ### Moving from the GitHub sign-in
 
-Versions before 1.0.0 signed people in through GitHub. Nothing stored is moved or changed: pictures
-are filed under a name, which for those versions is the person's numeric GitHub user ID, so you tell
-the new version to use that same name. The connector does not work between steps 3 and 6, a few
-minutes. Share links keep working, but for the moment in step 3 before the public paths are saved.
+Earlier versions signed people in through GitHub. This version can do both, one at a time: until an
+`ACCESS_CONFIG` is set it signs people in through GitHub as before, and from the moment one is set it
+takes Cloudflare Access and nothing else. **The next version removes the GitHub sign-in**, so move
+before you update to it.
 
-1. Note the version that is running, for going back: `npx --no-install wrangler versions list`.
-2. With the new code checked out, run `just secrets LINK_KEY`. The old version ignores it.
+Nothing stored is moved or changed: pictures are filed under a name, which until now is the person's
+numeric GitHub user ID, so you tell Access to use that same name. The connector does not work between
+steps 3 and 5, a few minutes. Share links keep working, but for the moment in step 3 before the public
+paths are saved.
+
+1. Run `just deploy`. The sign-in is still the old one.
+2. Run `just secrets LINK_KEY`. Nothing uses it yet.
 3. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
    the old connector.
 4. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
-   the number you have in `allowed_github_ids`. Run `just access`.
-5. Run `just deploy`, then the checks in step 6.
-6. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
+   the number you have in `allowed_github_ids`. Run `just access`, then the checks in step 6. Reload
+   any chat that has a panel open.
+5. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
    earlier pictures. If it shows none, `owner` is not the right number: correct it and run
    `just access` again. Nothing is lost by a wrong one.
 
-**Going back.** While the GitHub OAuth app, its two secrets and the KV namespace
-(`imaginate-oauth-kv`) still exist: delete the Access application, run
-`npx --no-install wrangler rollback <the version you noted>`, and add the connector again with its old
-client ID. In between, the server refuses everyone.
+**Going back**, while you run this version: run `npx --no-install wrangler secret delete ACCESS_CONFIG`,
+delete the Access application, and add the connector again with its old client ID.
 
 **Tidying up**, once you are sure you will not go back: delete the secrets `GITHUB_CLIENT_ID` and
-`GITHUB_CLIENT_SECRET` (`npx --no-install wrangler secret delete <NAME>`), the KV namespace (find its ID
-with `npx --no-install wrangler kv namespace list`), the GitHub OAuth app, `clients.json` in the private
-folder, and `allowed_github_ids` in `config.json`.
+`GITHUB_CLIENT_SECRET` (`npx --no-install wrangler secret delete <NAME>`), the GitHub OAuth app,
+`clients.json` in the private folder, and `allowed_github_ids` in `config.json`.
 
 ### Tearing a deployment down
 

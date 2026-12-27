@@ -5,23 +5,21 @@ connector is affected.
 
 ## Unreleased
 
-**Breaking: the sign-in is now Cloudflare Access, and only that.** Access stops
-a stranger before the server's own code runs, and the server no longer runs a
-sign-in or stores anything about one. The GitHub sign-in, `just client` and the
-KV namespace are gone. `GET /health` now needs a sign-in too. The picture
-addresses (`/p`, `/t`, `/u` and share links under `/s`) work as before, and
-existing pictures, settings and share links are kept. This needs a new major
-version: 1.0.0.
+Added: signing in through Cloudflare Access. Access stops a stranger before the
+server's own code runs, and the server then checks for itself that the sign-in
+is for its own application and that the address is on its own list. Once
+`ACCESS_CONFIG` is set (`just access`) it is the only sign-in, and `GET /health`
+needs it too. The picture addresses (`/p`, `/t`, `/u` and share links under
+`/s`) work as before, and existing pictures, settings and share links are kept.
+A new secret, `LINK_KEY` (`just secrets LINK_KEY`), signs the panel's ten-minute
+addresses there. The setup script and INSTALL.md now set up Access.
 
-Whoever runs a deployment must act: until the steps in "Moving from the GitHub
-sign-in" in INSTALL.md are done, the new version refuses every request. New
-secrets: `ACCESS_CONFIG` (`just access`) and `LINK_KEY` (`just secrets`), which
-signs the panel's ten-minute addresses in place of the GitHub client secret.
-`allowed_github_ids` is still accepted in the configuration file but no longer
-does anything.
+Deprecated: signing in through GitHub, with `just client`. A deployment without
+an `ACCESS_CONFIG` works as before. The next version removes it; "Moving from
+the GitHub sign-in" in INSTALL.md has the steps. This needs a minor version.
 
-Skill: unchanged. Connector: remove it and add it again, with the client ID and
-secret left empty.
+Skill: unchanged. Connector: when you move, remove it and add it again, with the
+client ID and secret left empty.
 
 Fixed: with the GitHub client secret missing, not only empty, the short-lived
 picture and upload addresses were signed with a key anyone could work out. The
