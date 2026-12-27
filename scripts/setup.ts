@@ -166,7 +166,7 @@ try {
     missing.includes("ACCESS_CONFIG") ||
     !(await confirm(terminal, "An Access application is already set. Skip this step?", true))
   ) {
-    console.log("This is how people sign in to your deployment. Until it is done, nobody can use it.");
+    console.log("This is how people sign in to your deployment. Until it is done, a new one lets nobody in.");
     console.log('INSTALL.md, "Put Cloudflare Access in front", lists every setting. In short, at');
     console.log("  https://one.dash.cloudflare.com  >  Access controls  >  Applications");
     console.log("make a self-hosted application:");

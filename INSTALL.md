@@ -116,9 +116,8 @@ can be written to by others. A folder you name in `IMAGINATE_OUT_DIR` is used
 as it is, without that check: name one that no other account can write to, in
 a place where no other account can write to the folders above it either.
 
-Until steps 4 to 6 are done, the Worker answers every request with
-`server_misconfigured`. That is on purpose: with no list of who may sign in, it
-serves nobody.
+Until steps 4 to 6 are done, a new Worker lets nobody in, because no list says
+who may sign in. It answers `GET /health` with its name, version and commit.
 
 ## 4. Put Cloudflare Access in front
 
@@ -468,7 +467,8 @@ Take their address out of the rule in Access, and out of `access.json`, then run
 Worker checks its list on every request, so their next call is refused, and their share links stop
 working too (unless another address on the list has the same owner). To end their session at once,
 revoke it in Access as well. Their pictures stay in the bucket, under their owner name, until you
-delete them.
+delete them. If you moved from the GitHub sign-in, take their number out of `allowed_github_ids` too and
+run `just config`, or going back would let them in again.
 
 ### Moving from the GitHub sign-in
 
@@ -491,14 +491,16 @@ paths are saved.
    any chat that has a panel open.
 5. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
    earlier pictures. If it shows none, `owner` is not the right number: correct it and run
-   `just access` again. Nothing is lost by a wrong one.
+   `just access` again. With more than one person, check each number before you run it: a person given
+   someone else's number sees that person's pictures and can delete them.
 
-**Going back**, while you run this version: run `npx --no-install wrangler secret delete ACCESS_CONFIG`,
+**Going back**, while you run this version: check that `allowed_github_ids` holds only the people you
+still want, and run `just config` if you changed it. Then run `npx --no-install wrangler secret delete ACCESS_CONFIG`,
 delete the Access application, and add the connector again with its old client ID.
 
 **Tidying up**, once you are sure you will not go back: delete the secrets `GITHUB_CLIENT_ID` and
 `GITHUB_CLIENT_SECRET` (`npx --no-install wrangler secret delete <NAME>`), the GitHub OAuth app,
-`clients.json` in the private folder, and `allowed_github_ids` in `config.json`.
+`clients.json` in the private folder, and `allowed_github_ids` in `config.json`. Then run `just config`.
 
 ### Tearing a deployment down
 
