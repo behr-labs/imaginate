@@ -1,6 +1,6 @@
 // The picture store: files in R2, the index in D1.
 //
-// Every query names the owner, so one account on the allowlist can never see,
+// Every query names the owner, so one account on the list can never see,
 // change or guess at another's pictures: a picture that belongs to someone
 // else reads as one that does not exist.
 

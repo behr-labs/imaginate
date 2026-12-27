@@ -35,10 +35,13 @@ a report that it is worse than described is still welcome.
 Known and accepted:
 
 - Anyone who knows a deployment's address can use up the day's requests on
-  Cloudflare's free plan. Requests from callers who have not signed in store
-  nothing, but they count.
-- A sign-in in progress is held in cookies that expire in the browser after
-  ten minutes. The server keeps no record of it, so it cannot end one early.
+  Cloudflare's free plan. Cloudflare Access turns away
+  callers who have not signed in, except on the four picture addresses, which
+  store nothing for a stranger but do count.
+- The sign-in itself is Cloudflare Access: the server relies on what the
+  platform tells it about the caller. A fault in Access is for Cloudflare.
+  A way past the server's own check of the application and the address is a
+  vulnerability here.
 - A picture whose job the platform stops is lost, and may have been charged.
   It is not made again by itself.
 - The limit on pictures in progress is checked before a job starts, not held
@@ -46,8 +49,6 @@ Known and accepted:
 - A share link, or a panel's ten-minute address, works for whoever has it.
 - OpenRouter's image replies do not name the provider that answered, so the
   provider pin cannot be checked from here.
-- A client created with `just client` has no secret. Its ID is not a secret
-  either: signing in still needs an allowlisted GitHub account.
 
 ## Supported versions
 

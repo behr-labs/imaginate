@@ -36,6 +36,7 @@ const model = z.strictObject({
 });
 
 export const userConfigSchema = z.strictObject({
+  // For the GitHub sign-in only. With an ACCESS_CONFIG it is not read and lets nobody in.
   allowed_github_ids: z.array(z.number().int().positive()).max(100).default([]),
   // Keys from src/models.ts or `extra_models`. Left out: all of them.
   allowed_models: z.array(key).min(1).max(30).optional(),
@@ -53,9 +54,20 @@ export const userConfigSchema = z.strictObject({
 
 export type UserConfig = z.infer<typeof userConfigSchema>;
 
-/** Raised when USER_CONFIG cannot be used. The message never contains configured values. */
+/** Raised when a configuration secret cannot be used. The message never contains configured values. */
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
+}
+
+/** What is wrong, as paths and rule names only: never a configured value. */
+export function problemsOf(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      // The deployer chooses the names of extra models, so they count as values too.
+      const safe = issue.path[0] === "extra_models" ? issue.path.slice(0, 1) : issue.path;
+      return `${safe.length > 0 ? safe.join(".") : "(root)"}: ${issue.code}`;
+    })
+    .join("; ");
 }
 
 /**
@@ -73,13 +85,7 @@ export function parseUserConfig(raw: string | undefined): UserConfig {
   }
   const result = userConfigSchema.safeParse(input);
   if (!result.success) {
-    // Paths and rule descriptions only, never a configured value.
-    const problems = result.error.issues.map((issue) => {
-      // The deployer chooses the names of extra models, so they count as values too.
-      const safe = issue.path[0] === "extra_models" ? issue.path.slice(0, 1) : issue.path;
-      return `${safe.length > 0 ? safe.join(".") : "(root)"}: ${issue.code}`;
-    });
-    throw new ConfigError(`USER_CONFIG is invalid: ${problems.join("; ")}`);
+    throw new ConfigError(`USER_CONFIG is invalid: ${problemsOf(result.error)}`);
   }
   return result.data;
 }

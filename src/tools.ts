@@ -21,6 +21,8 @@ export interface ToolContext {
   readonly env: Env;
   readonly config: UserConfig;
   readonly store: Store;
+  /** The secret that signs the panel's addresses. */
+  readonly linkKey: string;
   readonly origin: string;
 }
 
@@ -449,7 +451,7 @@ export async function deleteSet(context: ToolContext, name: string) {
 async function permit(context: ToolContext, use: Permit["use"], id: string): Promise<string> {
   return signPermit(
     { use, owner: context.store.owner, id, expires: Date.now() + PANEL_LINK_MS },
-    context.env.GITHUB_CLIENT_SECRET,
+    context.linkKey,
   );
 }
 

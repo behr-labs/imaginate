@@ -35,7 +35,7 @@ export function makeWorld(userConfig: unknown = { allowed_github_ids: [ALLOWED_I
       COMMIT: "test-commit",
       USER_CONFIG: typeof userConfig === "string" ? userConfig : JSON.stringify(userConfig),
       GITHUB_CLIENT_ID: "test-github-client",
-      GITHUB_CLIENT_SECRET: "test-github-secret",
+      GITHUB_CLIENT_SECRET: "test-github-secret".padEnd(40, "x"),
       OPENROUTER_API_KEY: "test-model-key",
     } as Env,
     outbound: [],

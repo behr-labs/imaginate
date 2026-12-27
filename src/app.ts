@@ -1,4 +1,6 @@
-// Request routing.
+// Request routing for a deployment that still signs people in through GitHub:
+// one without an ACCESS_CONFIG (index.ts chooses). The next version removes
+// this sign-in, with auth.ts, github.ts and the scripts that make clients.
 //
 // `GET /health` needs no sign-in. The addresses in files.ts carry their own
 // permission. Everything else goes through the OAuth provider: it serves the
@@ -63,6 +65,7 @@ function provider(request: Request, config: UserConfig, deps: AppDeps): OAuthPro
           env,
           config,
           store: new Store(env, String(props?.githubId)),
+          linkKey: env.GITHUB_CLIENT_SECRET,
           origin,
         });
       },
@@ -121,7 +124,11 @@ export async function handleRequest(
   }
 
   if (isFileRoute(url.pathname)) {
-    return handleFile(request, env, config);
+    return handleFile(request, env, {
+      linkKey: env.GITHUB_CLIENT_SECRET,
+      // An owner is recorded as their GitHub ID.
+      isOwner: (owner) => config.allowed_github_ids.some((id) => String(id) === owner),
+    });
   }
 
   // The OAuth library reads a token request's form whole, and nobody has signed in yet. A real

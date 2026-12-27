@@ -5,6 +5,22 @@ connector is affected.
 
 ## Unreleased
 
+Added: signing in through Cloudflare Access. Access stops a stranger before the
+server's own code runs, and the server then checks for itself that the sign-in
+is for its own application and that the address is on its own list. Once
+`ACCESS_CONFIG` is set (`just access`) it is the only sign-in, and `GET /health`
+needs it too. The picture addresses (`/p`, `/t`, `/u` and share links under
+`/s`) work as before, and existing pictures, settings and share links are kept.
+A new secret, `LINK_KEY` (`just secrets LINK_KEY`), signs the panel's ten-minute
+addresses there. The setup script and INSTALL.md now set up Access.
+
+Deprecated: signing in through GitHub, with `just client`. A deployment without
+an `ACCESS_CONFIG` works as before. The next version removes it; "Moving from
+the GitHub sign-in" in INSTALL.md has the steps. This needs a minor version.
+
+Skill: unchanged. Connector: when you move, remove it and add it again, with the
+client ID and secret left empty.
+
 Fixed: with the GitHub client secret missing, not only empty, the short-lived
 picture and upload addresses were signed with a key anyone could work out. The
 server now refuses to sign or accept one. A server with its secrets set was

@@ -1,8 +1,11 @@
 // The decisions `just setup` makes, apart from the commands it runs. Pure, so
 // they can be tested without a terminal, a network or a Cloudflare account.
 
-/** The secrets a deployment cannot work without, in the order scripts/secrets.ts asks for them. */
-export const REQUIRED_SECRETS = ["OPENROUTER_API_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] as const;
+import { parseAccessConfig } from "../../src/config/access.ts";
+import { ConfigError } from "../../src/config/schema.ts";
+
+/** The secrets a deployment cannot work without. scripts/access.ts sets the last, scripts/secrets.ts the others. */
+export const REQUIRED_SECRETS = ["OPENROUTER_API_KEY", "LINK_KEY", "ACCESS_CONFIG"] as const;
 
 export const MIN_NODE_MAJOR = 24;
 
@@ -45,74 +48,36 @@ export function missingSecrets(present: readonly string[] | undefined): readonly
   return REQUIRED_SECRETS.filter((name) => !present.includes(name));
 }
 
-export type Account =
-  | { readonly kind: "id"; readonly id: number }
-  | { readonly kind: "login"; readonly login: string }
-  | { readonly kind: "invalid" };
+/** The addresses claude.ai comes back to after a sign-in. The only ones the Access application may allow. */
+export const CLAUDE_REDIRECTS = [
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+] as const;
 
-// GitHub's own rule for a login: letters, digits and single hyphens, not at either end, at most 39.
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-const NUMERIC_ID = /^[1-9][0-9]{0,14}$/;
+/** The paths Access must let through: a panel and the holder of a share link cannot sign in. See src/files.ts. */
+export const PUBLIC_PATHS = ["/p/*", "/t/*", "/u/*", "/s/*"] as const;
 
-/**
- * What the person typed when asked for their GitHub account: the numeric user
- * ID itself, or a login to look the ID up from. A leading "@" is accepted.
- * A login made only of digits is read as an ID; type "@123" to mean the login.
- */
-export function readAccount(typed: string): Account {
-  const text = typed.trim();
-  if (NUMERIC_ID.test(text)) {
-    return { kind: "id", id: Number(text) };
-  }
-  const login = text.startsWith("@") ? text.slice(1) : text;
-  return LOGIN.test(login) ? { kind: "login", login } : { kind: "invalid" };
-}
-
-/** Where GitHub's public API describes one account. The login is validated first, so it needs no escaping. */
-export function accountUrl(login: string): string {
-  if (!LOGIN.test(login)) {
-    throw new Error("not a GitHub login");
-  }
-  return `https://api.github.com/users/${login}`;
-}
-
-/** Where GitHub's public API describes the account with this numeric ID. */
-export function accountByIdUrl(id: number): string {
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error("not a GitHub user ID");
-  }
-  return `https://api.github.com/user/${id}`;
-}
-
-export interface FoundAccount {
-  readonly id: number;
-  readonly login: string;
-}
+/** The name a first person's pictures are filed under, unless they choose another. */
+export const DEFAULT_OWNER = "me";
 
 /**
- * The account in GitHub's reply. Undefined unless it is a person's account
- * with a positive whole-number ID: an organisation cannot sign in.
+ * The smallest access file that lets one person in, or undefined when the
+ * Worker would refuse what was typed.
  */
-export function foundAccount(body: unknown): FoundAccount | undefined {
-  if (typeof body !== "object" || body === null) {
-    return undefined;
+export function firstAccessText(aud: string, email: string, owner: string): string | undefined {
+  const access = {
+    aud: aud.trim().toLowerCase(),
+    accounts: [{ email: email.trim(), owner: owner.trim() || DEFAULT_OWNER }],
+  };
+  try {
+    parseAccessConfig(JSON.stringify(access));
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return undefined;
+    }
+    throw error;
   }
-  const { id, login, type } = body as Record<string, unknown>;
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
-    return undefined;
-  }
-  if (typeof login !== "string" || !LOGIN.test(login) || type !== "User") {
-    return undefined;
-  }
-  return { id, login };
-}
-
-/** The smallest configuration that lets one account sign in. Every other setting keeps its default. */
-export function firstConfigText(id: number): string {
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error("not a GitHub user ID");
-  }
-  return `${JSON.stringify({ allowed_github_ids: [id] }, null, 2)}\n`;
+  return `${JSON.stringify(access, null, 2)}\n`;
 }
 
 /** A yes-or-no answer. Empty takes the default; anything unclear is undefined, so the question is asked again. */
@@ -134,8 +99,6 @@ export interface DeployRecord {
   readonly commit: string;
   readonly workerUrl: string;
   readonly connectorUrl: string;
-  readonly appName: string;
-  readonly callbackUrl: string;
 }
 
 /** What scripts/deploy.ts wrote to deploy.json, or undefined if the text is not that. */
@@ -149,34 +112,14 @@ export function readDeployRecord(text: string): DeployRecord | undefined {
   if (typeof parsed !== "object" || parsed === null) {
     return undefined;
   }
-  const {
-    commit,
-    worker_url: workerUrl,
-    connector_url: connectorUrl,
-    github_oauth_app: app,
-  } = parsed as Record<string, unknown>;
-  if (typeof app !== "object" || app === null) {
+  const { commit, worker_url: workerUrl, connector_url: connectorUrl } = parsed as Record<string, unknown>;
+  if (typeof commit !== "string" || typeof workerUrl !== "string" || typeof connectorUrl !== "string") {
     return undefined;
   }
-  const { application_name: appName, authorization_callback_url: callbackUrl } = app as Record<
-    string,
-    unknown
-  >;
-  const values = [commit, workerUrl, connectorUrl, appName, callbackUrl];
-  if (!values.every((value): value is string => typeof value === "string" && value !== "")) {
+  if (commit === "" || !workerUrl.startsWith("https://") || !connectorUrl.startsWith("https://")) {
     return undefined;
   }
-  const [a, b, c, d, e] = values as string[];
-  if (!/^https:\/\//.test(b ?? "")) {
-    return undefined;
-  }
-  return {
-    commit: a ?? "",
-    workerUrl: b ?? "",
-    connectorUrl: c ?? "",
-    appName: d ?? "",
-    callbackUrl: e ?? "",
-  };
+  return { commit, workerUrl, connectorUrl };
 }
 
 /** True if `record` is a deploy of `commit`, so the deploy step has nothing to do. */

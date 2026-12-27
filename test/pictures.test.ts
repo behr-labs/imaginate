@@ -431,7 +431,7 @@ describe("links", () => {
     expect((await call(world, `/p/${good}`)).status).toBe(200);
     const old = await signPermit({ ...permit, expires: Date.now() - 1 }, secret);
     const upload = await signPermit({ ...permit, use: "upload" }, secret);
-    const foreign = await signPermit(permit, "another-secret");
+    const foreign = await signPermit(permit, "another-secret".padEnd(40, "x"));
     const [body, signature] = good.split(".");
     const swapped = `${btoa(JSON.stringify(["see", "1", id, permit.expires])).replaceAll("=", "")}.${signature}`;
     for (const bad of [old, upload, foreign, swapped, `${body}.`, `${body}`, "", "x.y.z"]) {
@@ -462,10 +462,10 @@ describe("links", () => {
     const url = { alphabet: "base64url", omitPadding: true } as const;
     const forged = `${body.toBase64(url)}.${signature.toBase64(url)}`;
 
-    for (const secret of [undefined, ""]) {
+    for (const secret of [undefined, "", "too-short"]) {
       const without = { ...world, env: { ...world.env, GITHUB_CLIENT_SECRET: secret as string } };
       expect((await call(without, `/p/${forged}`)).status, String(secret)).toBe(404);
-      await expect(signPermit(permit, secret as string)).rejects.toThrow("no secret");
+      await expect(signPermit(permit, secret as string)).rejects.toThrow("no usable secret");
     }
   });
 });

@@ -1,43 +1,22 @@
-// Validates a config file against the schema and uploads it as the
-// USER_CONFIG Worker secret. Prints nothing but success or the validation
-// error. The file's contents are never printed.
+// Validates a settings file against the schema and uploads it as the
+// USER_CONFIG Worker secret: models, retention and limits. Who may sign in is
+// in another file: scripts/access.ts.
 //
 // Usage: node scripts/config.ts [file]     (default: config.json in the private folder)
 
-import { existsSync, readFileSync } from "node:fs";
-import { ConfigError, parseUserConfig } from "../src/config/schema.ts";
+import { parseUserConfig } from "../src/config/schema.ts";
 import { CONFIG_FILE } from "./lib/private-files.ts";
-import { capture, fail, WRANGLER } from "./lib/run.ts";
+import { uploadConfig } from "./lib/upload-config.ts";
 
-// Cloudflare limits one secret to 5 KiB (checked against the Workers limits
-// documentation). Stay under it with room to spare.
-const MAX_SECRET_BYTES = 5 * 1024;
-
-const file = process.argv[2] || CONFIG_FILE;
-if (!existsSync(file)) {
-  fail(`config: ${file} does not exist. Copy config.example.json and edit it.`);
+const settings = uploadConfig({
+  script: "config",
+  secret: "USER_CONFIG",
+  file: process.argv[2] || CONFIG_FILE,
+  example: "config.example.json",
+  parse: parseUserConfig,
+});
+if (typeof settings === "object" && settings !== null && "allowed_github_ids" in settings) {
+  console.log(
+    "config: allowed_github_ids serves the older GitHub sign-in only. scripts/access.ts sets who may sign in.",
+  );
 }
-
-const raw = readFileSync(file, "utf8");
-try {
-  parseUserConfig(raw);
-} catch (error) {
-  if (error instanceof ConfigError) {
-    fail(`config: ${error.message}`);
-  }
-  throw error;
-}
-
-// Upload the file's own settings, compacted. Defaults stay in the code, so a
-// later change to a default reaches deployments that did not override it.
-const compact = JSON.stringify(JSON.parse(raw));
-const bytes = Buffer.byteLength(compact, "utf8");
-if (bytes > MAX_SECRET_BYTES) {
-  fail(`config: the file is ${bytes} bytes once compacted; the limit for one secret is ${MAX_SECRET_BYTES}.`);
-}
-
-const result = capture([...WRANGLER, "secret", "put", "USER_CONFIG"], compact);
-if (result.status !== 0) {
-  fail("config: wrangler could not set USER_CONFIG. Run `wrangler login` and deploy the Worker first.");
-}
-console.log("config: USER_CONFIG is valid and has been set.");

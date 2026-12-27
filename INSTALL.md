@@ -18,16 +18,16 @@ node scripts/setup.ts
 
 `node scripts/setup.ts` (`just setup`) walks through every step below in
 order, one question at a time: it signs in to Cloudflare, deploys, tells you
-exactly what to type into GitHub to create the sign-in app, asks for the three
-secret values with a hidden prompt, looks up your numeric GitHub user ID from
-your login, uploads your settings, and prints what to enter in claude.ai. It
-runs the same scripts as the numbered sections, so nothing it does is hidden.
+what to set in Cloudflare Access, asks for your OpenRouter key with a hidden
+prompt, asks who may sign in, uploads that, and prints what to enter in
+claude.ai. It runs the same scripts as the numbered sections, so nothing it
+does is hidden.
 
 It is safe to run again. A step that is already done is skipped, so a run
 that stopped halfway continues where it stopped. To start again from scratch
 (for example after deleting the Worker in Cloudflare), first move
-`~/.cache/imaginate/deploy.json` and `~/.config/imaginate/clients.json`
-to the Trash: the run takes them as the record of what is already done.
+`~/.cache/imaginate/deploy.json` to the Trash: the run takes it as the record
+of what is already deployed.
 
 It runs on macOS and Linux. On Windows, use WSL; that is untested.
 
@@ -35,14 +35,9 @@ Nothing you type is written into the repository. The secret values go
 straight to Cloudflare and are stored nowhere on your computer. Your settings
 live in `~/.config/imaginate/`.
 
-The one request the script makes itself is to GitHub's public API, to look up
-the ID of the login you type. Type the numeric ID instead and it makes none.
-
 ### The same steps by hand
 
-Each line is explained in the numbered section named beside it. Find your
-numeric GitHub user ID first: open `https://api.github.com/users/<your-login>`
-in a browser and read the `id` field.
+Each line is explained in the numbered section named beside it.
 
 ```
 npm ci                                        # 1. install
@@ -50,34 +45,31 @@ npx --no-install wrangler login               # 2. sign in to Cloudflare
 node scripts/deploy.ts                        # 3. deploy; prints your addresses
 ```
 
-Create the GitHub OAuth app with the three values the deploy printed (section
-4), then:
+Make the Cloudflare Access application (section 4), then:
 
 ```
-node scripts/secrets.ts                       # 5. asks for three values, typed hidden
+node scripts/secrets.ts                       # 5. asks for your OpenRouter key, typed hidden
 mkdir -p -m 700 ~/.config/imaginate
-cp config.example.json ~/.config/imaginate/config.json
-chmod 600 ~/.config/imaginate/config.json
+cp access.example.json ~/.config/imaginate/access.json
+chmod 600 ~/.config/imaginate/access.json
 ```
 
-Edit that file: replace the placeholder `0` in `allowed_github_ids` with your
-numeric GitHub ID (the Worker refuses the file until you do), and
-delete any setting you do not want to change. Then:
+Edit that file: put in the application's audience tag and your email address
+(the Worker refuses the file until the tag is real). Then:
 
 ```
-node scripts/config.ts                        # 6. upload your settings
-node scripts/client.ts                        # 7. prints a client ID for claude.ai
+node scripts/access.ts                        # 6. say who may sign in
 ```
 
-Add the connector in claude.ai with that client ID (section 7). Optionally
-run `node scripts/skill.ts` (section 9).
+Add the connector in claude.ai (section 7). Optionally run
+`node scripts/skill.ts` (section 9).
 
 ## What you need
 
 - A Cloudflare account. The free plan is enough. The Worker is served from your account's `workers.dev` address.
 - **R2 switched on in that account**, once: in the Cloudflare dashboard, open R2 and complete the checkout. It asks for a payment method even though the first 10 GB are free each month. Without it the deploy fails.
 - An [OpenRouter](https://openrouter.ai) API key used only for this project, **with a monthly credit limit**: that limit is the one thing that caps what this server can spend. In the OpenRouter account, switch off prompt logging and training use, and require zero data retention if you want that rule to hold whatever this server sends.
-- A GitHub account, to create an OAuth app and to sign in.
+- **Cloudflare Zero Trust switched on in that account**, once: open Zero Trust in the dashboard and choose a team name. The free plan covers up to 50 people. Access, its sign-in, is part of it.
 - Node 24 and npm 11.10 or later. An older Node, before 22.6, stops `just setup` with a syntax error before it can say which version it needs.
 - Optional: `just`; the 1Password CLI (`op`), if you keep secrets there; `prek` and `gitleaks`, if you plan to commit changes. Use prek, not `pre-commit`: the private-terms hooks are in `scripts/.pre-commit-config.yaml`, which only prek runs.
 
@@ -109,16 +101,14 @@ Plain command: `node scripts/deploy.ts`
 
 The script refuses to run unless you are on `main` with no uncommitted
 changes, so what is deployed is exactly committed code. It prints the Worker
-URL, what the connector dialog in claude.ai asks for (step 7) and the three
-values for the next step, and writes the addresses to `deploy.json` in the
+URL, what the connector dialog in claude.ai asks for (step 7) and any secret
+still to be set, and writes the addresses to `deploy.json` in the
 output directory (`~/.cache/imaginate` by default; set
 `IMAGINATE_OUT_DIR` to change it).
 
 Every deploy prints all of this, a later one too, so the instructions are
 always in one place. That does not mean they need doing again: a connector
-that is already added needs nothing after a deploy. The connector lines carry
-the client ID once `just client` has saved one on this computer (step 7);
-until then they say how to get one. A deploy never makes a client.
+that is already added needs nothing after a deploy.
 
 The default output directory is created for your account alone, and a script
 stops instead of writing to it if it is a link, belongs to another account or
@@ -126,21 +116,44 @@ can be written to by others. A folder you name in `IMAGINATE_OUT_DIR` is used
 as it is, without that check: name one that no other account can write to, in
 a place where no other account can write to the folders above it either.
 
-Check the deployment:
+Until steps 4 to 6 are done, a new Worker lets nobody in, because no list says
+who may sign in. It answers `GET /health` with its name, version and commit.
+
+## 4. Put Cloudflare Access in front
+
+Access signs people in before a request reaches the Worker. In the Cloudflare
+dashboard, open Zero Trust, then Access controls, then Applications, and add a
+**self-hosted** application with these settings. Cloudflare renames things now
+and then; the meaning is what counts.
+
+| Setting                        | Value                                                                                                                                                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Destinations                   | Two: this Worker (production and preview URLs), so that every address it has is covered, and its `workers.dev` hostname as a public hostname, with no path                                            |
+| Rule                           | One, Allow: your own email address. **Never "everyone", and never a whole domain**                                                                                                                    |
+| Sign-in method                 | One only, and one that proves who owns an address: the server goes by the address it reports. The Cloudflare one, limited to members of your account, needs nothing else. Switch the emailed code off |
+| Managed OAuth                  | On. Clients may register themselves, with Claude's two redirect addresses and no others: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`                     |
+| Localhost and loopback clients | Off                                                                                                                                                                                                   |
+| Lifetime                       | Access token 15 minutes, session 1 month                                                                                                                                                              |
+
+Save it. Then open it again to edit it: only now does **Destinations > Manage
+public paths** appear, on the public hostname. Add exactly these four, apply,
+and save:
 
 ```
-curl https://<your-worker-address>/health
+/p/*
+/t/*
+/u/*
+/s/*
 ```
 
-It returns the name, version and commit, and nothing else.
+They are the addresses of pictures. The panel in the chat (`/p`, `/t`, `/u`)
+and the person you send a share link to (`/s`) cannot sign in, so Access has to
+let these through, and the Worker checks each one's own permission: a signed
+address that lasts ten minutes, or a share link you made. Do not add `/mcp` or
+`/health`. If you did by mistake, the Worker would still refuse: on a public
+path Access names nobody, and the Worker serves only a named person on its list.
 
-## 4. Create a GitHub OAuth app
-
-In GitHub, go to Settings, then Developer settings, then OAuth Apps, and
-create a new app with the application name, homepage URL and authorization
-callback URL that the deploy step printed. Leave wildcard matching and device
-flow off. Generate a client secret. Keep the client ID and the client secret
-for the next step.
+Copy the application's **audience tag** (AUD), 64 characters, for step 6.
 
 ## 5. Set the secrets
 
@@ -150,23 +163,22 @@ just secrets
 
 Plain command: `node scripts/secrets.ts`
 
-This sets `OPENROUTER_API_KEY`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
-For each one it asks with Wrangler's hidden prompt.
+This sets two. For `OPENROUTER_API_KEY` it asks with Wrangler's hidden prompt.
+`LINK_KEY`, which signs the panel's ten-minute addresses, it makes at random:
+there is nothing to choose or to keep. To set only one, name it:
+`just secrets LINK_KEY`.
 
-If you use 1Password, you can skip the prompts. Create
+If you use 1Password, you can skip the prompt. Create
 `~/.config/imaginate/secrets.json` (outside the repo, so it is never tracked;
-`$XDG_CONFIG_HOME/imaginate` if you set that variable) mapping each name to a secret
-reference:
+`$XDG_CONFIG_HOME/imaginate` if you set that variable) with a secret reference:
 
 ```json
 {
-  "OPENROUTER_API_KEY": "op://<vault>/<item>/<field>",
-  "GITHUB_CLIENT_ID": "op://<vault>/<item>/<field>",
-  "GITHUB_CLIENT_SECRET": "op://<vault>/<item>/<field>"
+  "OPENROUTER_API_KEY": "op://<vault>/<item>/<field>"
 }
 ```
 
-The script reads each value with `op read` and pipes it straight to Wrangler.
+The script reads the value with `op read` and pipes it straight to Wrangler.
 It never prints or stores a value.
 
 To have `op` run as a 1Password service account instead of through the desktop
@@ -185,75 +197,71 @@ fails rather than falling back to the app.
 
 To set a secret entirely by hand: `npx --no-install wrangler secret put <NAME>`
 
-## 6. Set your configuration
+## 6. Say who may sign in
 
-Copy `config.example.json` to `~/.config/imaginate/config.json` and edit it. At minimum,
-put your numeric GitHub user ID in `allowed_github_ids`; until you do, the
-Worker refuses every sign-in. The README has a table of every setting.
+Copy `access.example.json` to `~/.config/imaginate/access.json` and edit it:
+
+```json
+{
+  "aud": "<the audience tag from step 4>",
+  "accounts": [{ "email": "<the address you sign in with>", "owner": "me" }]
+}
+```
+
+`owner` is the name this person's pictures are filed under: letters, digits,
+`-` and `_`. Choose it once. If you change it later, the pictures are still in
+storage but the server looks for them under the new name and shows none. Two
+addresses may share one owner, if one person has two.
 
 ```
-just config
+just access
 ```
 
-Plain command: `node scripts/config.ts ~/.config/imaginate/config.json`
+Plain command: `node scripts/access.ts ~/.config/imaginate/access.json`
 
-The script validates the file against the schema and uploads it as the
-`USER_CONFIG` secret. It prints success or the validation error, and never the
-file's contents. To use another file: `just config path/to/file.json`.
+The script validates the file and uploads it as the `ACCESS_CONFIG` secret. It
+prints success or the validation error, and never the file's contents.
+
+This list is a second lock, on purpose. If the rule in Access is ever set too
+wide or switched off, the Worker still serves only the people named here.
+
+Models, retention and limits have a file of their own, which you need only if
+you want to change a default: copy `config.example.json` to
+`~/.config/imaginate/config.json`, delete what you do not want to change, and
+run `just config` (plain: `node scripts/config.ts`). The README has a table of
+every setting.
+
+### Check it from outside
+
+Before you connect it, check that a stranger gets nowhere:
+
+```
+curl -i https://<your-worker-address>/mcp
+curl -i https://<your-worker-address>/health
+curl -i https://<your-worker-address>/s/x
+```
+
+The first two must be answered by Cloudflare, with a 401 or a redirect to your
+team's sign-in page, and never with a 200. The third must be a 404 that says
+the link has run out: it comes from the Worker, and shows that the public paths
+work. Then open `/health` in a browser and sign in: it shows the name, version
+and commit, and nothing else.
 
 ## 7. Connect it
 
-First create the client that claude.ai will sign in as:
-
-```
-just client
-```
-
-Plain command: `node scripts/client.ts`
-
-It prints a client ID. The server has no registration endpoint, so an app can
-sign in only as a client created this way. The client ID is not a secret, and
-the client has no secret. Running the command again makes another client; the
-earlier ones keep working.
-
-It also saves the ID in `clients.json` in the private folder
-(`~/.config/imaginate`), and from then on `just deploy` prints it beside
-the connector URL. The file is a convenience, not the record: the sign-in
-store is. A deploy prints the saved ID as it is and does not look it up, so
-if you delete a client in the dashboard, save another one. To save the ID of a client you already have, made before IDs were
-saved or on another computer, give it after the app's name:
-
-```
-just client claude <client ID>
-```
-
-Plain command: `node scripts/client.ts claude <client ID>`
-
-That makes no client. It checks that the sign-in store has that client and
-that it was made for that app, and saves the ID.
-
-Then add the connector URL from step 3 as a custom connector in claude.ai
+Add the connector URL from step 3 as a custom connector in claude.ai
 (Settings → Connectors → Add custom connector). Enter it exactly as printed,
-ending in `/mcp`. In the dialog:
+ending in `/mcp`. Leave the OAuth client ID and secret empty, and add no
+request headers: Claude registers itself with Access.
 
-- Authentication: **Sign in now**.
-- OAuth client: **your own OAuth client** (the dialog may word this differently). Enter the client ID and leave the client secret empty. Automatic registration and Claude's own client do not work with this server.
-- Request headers: none. Leave Advanced as it is.
-
-To use the server from Claude Code as well, create a second client with
-`just client claude-code` (plain: `node scripts/client.ts claude-code`) and
-follow what it prints.
-
-You will then see this server's consent page, then GitHub's sign-in. Turn the
-connector on in the chats where you want it. The README recommends which tools
-to leave on approval.
+You will then see Cloudflare's sign-in. Turn the connector on in the chats
+where you want it. The README recommends which tools to leave on approval.
 
 The connector is what gives Claude the tools. The skill in step 9 is a
 separate upload, and neither one installs, removes or repairs the other.
 
-The first deploy creates what the server needs in your Cloudflare account: a KV
-namespace for sign-in state (`imaginate-oauth-kv`), a D1 database for the index
-(`imaginate-index`), a private R2 bucket for the pictures
+The first deploy creates what the server needs in your Cloudflare account: a D1
+database for the index (`imaginate-index`), a private R2 bucket for the pictures
 (`imaginate-pictures`) and the Durable Object class that makes them
 (`PictureJob`). It then applies the database migrations in `migrations/`. No
 resource ID is ever written to `wrangler.jsonc`.
@@ -295,15 +303,15 @@ claude.ai holds two separate things: the **connector** (the server's address,
 which gives the tools) and the **skill** (instructions only). Redo only what
 the change touched.
 
-| What changed                                                 | What to do                                              |
-| ------------------------------------------------------------ | ------------------------------------------------------- |
-| Server code under `src/`                                     | `just deploy`. Nothing in claude.ai.                    |
-| `skill/SKILL.md`                                             | `just skill`, then upload the zip. Leave the connector. |
-| Configuration or secrets                                     | `just config` or `just secrets`. Nothing in claude.ai.  |
-| Scripts, tests or docs only                                  | Nothing.                                                |
-| The Worker's URL, or the connector is missing from claude.ai | Add the connector again (step 7). Leave the skill.      |
-| Sign-in fails, or the GitHub OAuth app or allowlist changed  | Disconnect and reconnect the connector in claude.ai.    |
-| The connector was added with automatic registration          | `just client`, then add the connector again (step 7).   |
+| What changed                                                  | What to do                                                                                   |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Server code under `src/`                                      | `just deploy`. Nothing in claude.ai.                                                         |
+| `skill/SKILL.md`                                              | `just skill`, then upload the zip. Leave the connector.                                      |
+| Configuration or secrets                                      | `just access`, `just config` or `just secrets`. Nothing in claude.ai.                        |
+| Scripts, tests or docs only                                   | Nothing.                                                                                     |
+| The Worker's URL, or the connector is missing from claude.ai  | Add the connector again (step 7). Leave the skill.                                           |
+| Sign-in fails, or the Access application was made again       | Set the new audience tag (step 6), then disconnect and reconnect the connector in claude.ai. |
+| The server moved from the GitHub sign-in to Cloudflare Access | See "Moving from the GitHub sign-in". Leave the skill.                                       |
 
 If a chat says the skill loaded but the tools are missing, the connector is
 missing or off for that chat. Re-uploading the skill does not fix that.
@@ -378,6 +386,21 @@ A 4K picture is too large for Cloudflare's image service. The panel makes the
 small copy when it shows the picture: open the chat that has the panel, or ask
 Claude to show the picture again.
 
+### The server refuses a request
+
+A refusal after the sign-in says which check failed:
+
+| Code                   | What it means                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `server_misconfigured` | A secret is missing or not valid. The message names it.                                             |
+| `no_access_session`    | The request did not come through Access. The application does not cover this address of the Worker. |
+| `wrong_application`    | `aud` in `access.json` is not this application's tag. Copy it again and run `just access`.          |
+| `no_identity`          | Access named nobody, as it does on a public path. `/mcp` must not be one.                           |
+| `not_allowed`          | The address you signed in with is not in `access.json`.                                             |
+
+If a panel shows no picture, or a share link asks for a sign-in, the four
+public paths of step 4 are missing.
+
 ### New tools do not show in an open chat
 
 A chat reads the connector's tool list when it starts. Open a new chat. If the tools are still missing,
@@ -394,11 +417,7 @@ version into use. An update has three parts, each done only if the update touche
 
 **1. Find out what is deployed.**
 
-```
-curl https://<your-worker-address>/health
-```
-
-The `commit` field is the commit that is running. Keep it for step 3.
+Open `https://<your-worker-address>/health` in a browser and sign in. The `commit` field is the commit that is running. Keep it for step 3.
 
 **2. Deploy the server.**
 
@@ -413,7 +432,7 @@ just deploy
 Plain commands: the same, with `node scripts/deploy.ts` for `just deploy`. If wrangler says you are not
 signed in, run `just login` (plain: `npx --no-install wrangler login`) and deploy again. `just deploy`
 applies any new migrations and needs no secret on the command line; secrets and configuration stay in
-Cloudflare and carry over. Run `curl .../health` again: `commit` should now be the tip of `main`.
+Cloudflare and carry over. Open `/health` again: `commit` should now be the tip of `main`.
 
 **3. Redo in claude.ai only what changed.** With the commit from step 1:
 
@@ -433,34 +452,65 @@ an update that changed the tools, since a chat reads the tool list when it start
 Make the new value at its source, set it with `just secrets` (or
 `npx --no-install wrangler secret put <NAME>`), check that a call works, then revoke the old value.
 
-| Secret                 | Where it comes from                                  | Effect on signed-in sessions                                                                                |
-| ---------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `OPENROUTER_API_KEY`   | OpenRouter, Keys                                     | None. Pictures fail between revoking the old key and setting the new one.                                   |
-| `GITHUB_CLIENT_SECRET` | The GitHub OAuth app, "Generate a new client secret" | None. The panel's ten-minute addresses are signed with a key derived from it, so open panels need a reload. |
-| `GITHUB_CLIENT_ID`     | A new GitHub OAuth app                               | None for existing sessions; new sign-ins go through the new app. Delete the old app afterwards.             |
-| `USER_CONFIG`          | Your configuration file (`just config`)              | Not a credential. A change to `allowed_github_ids` applies from the next request.                           |
+| Secret               | Where it comes from                       | What a change does                                                                                           |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `OPENROUTER_API_KEY` | OpenRouter, Keys                          | Pictures fail between revoking the old key and setting the new one.                                          |
+| `LINK_KEY`           | Made at random by `just secrets LINK_KEY` | Open panels need a reload: their ten-minute addresses stop working. Share links and pictures are unaffected. |
+| `ACCESS_CONFIG`      | Your access file (`just access`)          | Not a credential. It applies from the next request.                                                          |
+| `USER_CONFIG`        | Your configuration file (`just config`)   | Not a credential. It applies from the next request.                                                          |
 
-Sessions are tokens the Worker issues itself and keeps in its KV namespace; none of the secrets above
-signs them. Share links do not depend on any of them either.
+Sign-ins belong to Cloudflare Access; none of these secrets signs them.
 
 ### Removing someone's access
 
-Take their numeric GitHub ID out of `allowed_github_ids` and run `just config`. The allowlist is
-checked on every request and on every token refresh, so their next call is refused with `forbidden`
-and their session cannot be renewed. Their share links stop working too. Their
-pictures stay in the bucket, under their numeric ID, until you delete them.
+Take their address out of the rule in Access, and out of `access.json`, then run `just access`. The
+Worker checks its list on every request, so their next call is refused, and their share links stop
+working too (unless another address on the list has the same owner). To end their session at once,
+revoke it in Access as well. Their pictures stay in the bucket, under their owner name, until you
+delete them. If you moved from the GitHub sign-in, take their number out of `allowed_github_ids` too and
+run `just config`, or going back would let them in again.
+
+### Moving from the GitHub sign-in
+
+Earlier versions signed people in through GitHub. This version can do both, one at a time: until an
+`ACCESS_CONFIG` is set it signs people in through GitHub as before, and from the moment one is set it
+takes Cloudflare Access and nothing else. **The next version removes the GitHub sign-in**, so move
+before you update to it.
+
+Nothing stored is moved or changed: pictures are filed under a name, which until now is the person's
+numeric GitHub user ID, so you tell Access to use that same name. The connector does not work between
+steps 3 and 5, a few minutes. Share links keep working, but for the moment in step 3 before the public
+paths are saved.
+
+1. Run `just deploy`. The sign-in is still the old one.
+2. Run `just secrets LINK_KEY`. Nothing uses it yet.
+3. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
+   the old connector.
+4. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
+   the number you have in `allowed_github_ids`. Run `just access`, then the checks in step 6. Reload
+   any chat that has a panel open.
+5. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
+   earlier pictures. If it shows none, `owner` is not the right number: correct it and run
+   `just access` again. With more than one person, check each number before you run it: a person given
+   someone else's number sees that person's pictures and can delete them.
+
+**Going back**, while you run this version: check that `allowed_github_ids` holds only the people you
+still want, and run `just config` if you changed it. Then run `npx --no-install wrangler secret delete ACCESS_CONFIG`,
+delete the Access application, and add the connector again with its old client ID.
+
+**Tidying up**, once you are sure you will not go back: delete the secrets `GITHUB_CLIENT_ID` and
+`GITHUB_CLIENT_SECRET` (`npx --no-install wrangler secret delete <NAME>`), the GitHub OAuth app,
+`clients.json` in the private folder, and `allowed_github_ids` in `config.json`. Then run `just config`.
 
 ### Tearing a deployment down
 
 1. Remove the connector in claude.ai, and the skill if you uploaded it.
 2. Delete the Worker: `npx --no-install wrangler delete`.
-3. Delete the KV namespace: find its ID with `npx --no-install wrangler kv namespace list`, then
-   `npx --no-install wrangler kv namespace delete --namespace-id <id>`.
+3. Delete the Access application, in Zero Trust.
 4. Empty and delete the bucket in the dashboard, under R2 (`imaginate-pictures`). **This deletes every picture.** Save what you want to keep first.
 5. Delete the index: `npx --no-install wrangler d1 delete imaginate-index`.
-6. Delete the GitHub OAuth app (GitHub, Settings, Developer settings, OAuth Apps).
-7. Revoke the OpenRouter key.
-8. Move `~/.config/imaginate/` to the Bin if you no longer need your configuration.
+6. Revoke the OpenRouter key.
+7. Move `~/.config/imaginate/` to the Bin if you no longer need your configuration.
 
 ### Cost
 
@@ -519,19 +569,13 @@ takes a quality instead can have `"quality": "high"`.
 ## Local development
 
 Copy `.dev.vars.example` to `.dev.vars` (gitignored) and put local values in it. `just dev` runs the
-Worker with `wrangler dev`, which uses local KV, D1 and R2 stores, not the deployed ones; apply the
+Worker with `wrangler dev`, which uses local D1 and R2 stores, not the deployed ones; apply the
 migrations to the local database first with
 `npx --no-install wrangler d1 migrations apply imaginate-index --local`.
 
-With the placeholder values from `.dev.vars.example` (no real key, no OAuth app), `just dev` starts and
-these answer as they do when deployed: `GET /health` returns the name, version and `"commit":"dev"`;
-`/.well-known/oauth-authorization-server` advertises `iss` and no registration endpoint; `POST /mcp`
-without a token returns 401; `/authorize` with an unknown client returns 400. Wrangler prints a warning
-that CIMD is disabled. That is expected: this server does not use CIMD.
-
-A sign-in needs a GitHub OAuth app whose callback URL is the local address, and a model call needs a
-real OpenRouter key and is billed; neither has been tried locally. `just check` covers the rest without
-any of that: its tests run in the Workers runtime with no network.
+There is no Cloudflare Access in front of a local run, so `/mcp` and `/health` answer 403
+`no_access_session` there: only the picture addresses can be tried by hand. `just check` covers the
+rest: its tests run in the Workers runtime with no network.
 
 To keep the local stores out of the repo folder, add `--persist-to <folder>` to both the migrations
 command and `wrangler dev`.

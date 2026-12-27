@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
+import example from "../access.example.json" with { type: "json" };
 import {
-  accountByIdUrl,
-  accountUrl,
   alreadyDeployed,
-  firstConfigText,
-  foundAccount,
+  DEFAULT_OWNER,
+  firstAccessText,
   missingSecrets,
   nodeIsNewEnough,
+  PUBLIC_PATHS,
   REQUIRED_SECRETS,
-  readAccount,
   readDeployRecord,
   readYesNo,
   secretNames,
 } from "../scripts/lib/setup-plan.ts";
-import { parseUserConfig } from "../src/config/schema.ts";
+import { parseAccessConfig } from "../src/config/access.ts";
+import { ConfigError } from "../src/config/schema.ts";
+import { isFileRoute } from "../src/files.ts";
+import { AUD, EMAIL } from "./access-helpers.ts";
 
-// Every login, ID and address here is invented.
+// Every tag, name and address here is invented.
 
 describe("the Node version check", () => {
   it("accepts 24 and later and refuses anything older or unreadable", () => {
@@ -34,7 +36,7 @@ describe("which secrets are still to set", () => {
       { name: "USER_CONFIG", type: "secret_text" },
     ]);
     expect(secretNames(output)).toEqual(["OPENROUTER_API_KEY", "USER_CONFIG"]);
-    expect(missingSecrets(secretNames(output))).toEqual(["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]);
+    expect(missingSecrets(secretNames(output))).toEqual(["LINK_KEY", "ACCESS_CONFIG"]);
   });
 
   it("finds nothing missing when all three are there", () => {
@@ -49,80 +51,42 @@ describe("which secrets are still to set", () => {
   });
 });
 
-describe("the account the person types", () => {
-  it("reads a number as the user ID", () => {
-    expect(readAccount(" 4242 ")).toEqual({ kind: "id", id: 4242 });
+describe("the first access file", () => {
+  it("is one the Worker accepts, for exactly that person", () => {
+    const text = firstAccessText(` ${AUD.toUpperCase()} `, ` ${EMAIL} `, "") ?? "";
+    expect(parseAccessConfig(text)).toEqual({ aud: AUD, accounts: [{ email: EMAIL, owner: DEFAULT_OWNER }] });
+    expect(parseAccessConfig(firstAccessText(AUD, EMAIL, "4242")).accounts[0]?.owner).toBe("4242");
   });
 
-  it("reads a login, with or without the at sign", () => {
-    expect(readAccount("wombat-42")).toEqual({ kind: "login", login: "wombat-42" });
-    expect(readAccount("@Wombat")).toEqual({ kind: "login", login: "Wombat" });
-    expect(readAccount("@123")).toEqual({ kind: "login", login: "123" });
-  });
-
-  it("refuses anything that is neither", () => {
-    for (const typed of [
-      "",
-      "-wombat",
-      "wombat-",
-      "wom--bat",
-      "wombat/../orgs",
-      "wombat?x=1",
-      "wombat bat",
-      "w".repeat(40),
-      "wombat\nx",
-      "https://github.com/wombat",
-    ]) {
-      expect(readAccount(typed)).toEqual({ kind: "invalid" });
+  it("is never written for something the Worker would refuse", () => {
+    for (const [aud, email, owner] of [
+      ["", EMAIL, "me"],
+      ["a1", EMAIL, "me"],
+      [AUD, "", "me"],
+      [AUD, "*@example.org", "me"],
+      [AUD, "example.org", "me"],
+      [AUD, EMAIL, "../me"],
+      [AUD, EMAIL, "me/you"],
+    ] as const) {
+      expect(firstAccessText(aud, email, owner)).toBeUndefined();
     }
   });
 
-  it("builds the lookup address only from a valid login", () => {
-    expect(accountUrl("wombat-42")).toBe("https://api.github.com/users/wombat-42");
-    expect(() => accountUrl("wombat/../orgs")).toThrow();
-    expect(accountByIdUrl(4242)).toBe("https://api.github.com/user/4242");
-    expect(() => accountByIdUrl(0)).toThrow();
-    expect(() => accountByIdUrl(1.5)).toThrow();
-    expect(() => accountUrl("")).toThrow();
+  // An example uploaded unchanged must not let anyone sign in.
+  it("is not the committed example until its placeholder is replaced", () => {
+    expect(() => parseAccessConfig(JSON.stringify(example))).toThrow(ConfigError);
+    expect(() => parseAccessConfig(JSON.stringify({ ...example, aud: AUD }))).not.toThrow();
   });
 });
 
-describe("GitHub's reply to the lookup", () => {
-  it("takes a person's account", () => {
-    expect(foundAccount({ id: 4242, login: "wombat", type: "User", name: "ignored" })).toEqual({
-      id: 4242,
-      login: "wombat",
-    });
-  });
-
-  it("refuses an organisation, a bot and anything malformed", () => {
-    for (const body of [
-      null,
-      "wombat",
-      {},
-      { id: 4242, login: "wombat", type: "Organization" },
-      { id: 4242, login: "wombat", type: "Bot" },
-      { id: "4242", login: "wombat", type: "User" },
-      { id: 0, login: "wombat", type: "User" },
-      { id: 1.5, login: "wombat", type: "User" },
-      { id: 4242, login: "wom bat", type: "User" },
-      { id: 4242, type: "User" },
-    ]) {
-      expect(foundAccount(body)).toBeUndefined();
+describe("the paths Access is told to let through", () => {
+  it("are the file routes and nothing else", () => {
+    expect([...PUBLIC_PATHS].sort()).toEqual(["/p/*", "/s/*", "/t/*", "/u/*"]);
+    for (const path of PUBLIC_PATHS) {
+      expect(isFileRoute(path.replace("*", "x"))).toBe(true);
     }
-  });
-});
-
-describe("the first settings file", () => {
-  it("is a configuration the Worker accepts, allowing exactly that account", () => {
-    const text = firstConfigText(4242);
-    expect(JSON.parse(text)).toEqual({ allowed_github_ids: [4242] });
-    expect(parseUserConfig(text).allowed_github_ids).toEqual([4242]);
-  });
-
-  it("is never written for something that is not an ID", () => {
-    for (const id of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 2]) {
-      expect(() => firstConfigText(id)).toThrow();
+    for (const path of ["/", "/mcp", "/health", "/authorize", "/token"]) {
+      expect(isFileRoute(path)).toBe(false);
     }
   });
 });
@@ -144,11 +108,6 @@ describe("the record a deploy leaves", () => {
     commit: "abc123",
     worker_url: "https://example-worker.invalid",
     connector_url: "https://example-worker.invalid/mcp",
-    github_oauth_app: {
-      application_name: "Imaginate",
-      homepage_url: "https://example-worker.invalid",
-      authorization_callback_url: "https://example-worker.invalid/callback",
-    },
   };
 
   it("is read into the values the next steps print", () => {
@@ -156,18 +115,16 @@ describe("the record a deploy leaves", () => {
       commit: "abc123",
       workerUrl: "https://example-worker.invalid",
       connectorUrl: "https://example-worker.invalid/mcp",
-      appName: "Imaginate",
-      callbackUrl: "https://example-worker.invalid/callback",
     });
   });
 
   it("is refused when a value is missing, empty or not an https address", () => {
-    const { github_oauth_app: _app, ...noApp } = record;
+    const { connector_url: _url, ...noConnector } = record;
     for (const bad of [
       "",
       "[]",
       "null",
-      JSON.stringify(noApp),
+      JSON.stringify(noConnector),
       JSON.stringify({ ...record, commit: "" }),
       JSON.stringify({ ...record, connector_url: 7 }),
       JSON.stringify({ ...record, worker_url: "http://example-worker.invalid" }),

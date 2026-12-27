@@ -18,11 +18,18 @@ export interface Permit {
 
 const encoder = new TextEncoder();
 
-/** The signing key. It is derived, so there is no fourth secret to set, and it is of no use for anything else. */
+const MIN_SECRET_CHARS = 32;
+
+/** True if `secret` can sign. One that was never set arrives as undefined, whatever its type says. */
+export function canSign(secret: string | undefined): boolean {
+  return typeof secret === "string" && secret.length >= MIN_SECRET_CHARS;
+}
+
+/** The signing key, derived from the secret for this one use. */
 async function signingKey(secret: string): Promise<CryptoKey> {
-  // A secret that was never set arrives as undefined, whatever its type says, and would encode to an empty key.
-  if (!secret) {
-    throw new Error("no secret to derive the link key from");
+  // A missing secret would encode to an empty key, which anyone could work out.
+  if (!canSign(secret)) {
+    throw new Error("no usable secret to derive the link key from");
   }
   const base = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(

@@ -35,10 +35,9 @@ describe("USER_CONFIG parsing", () => {
     ]);
   });
 
-  // An example uploaded unchanged must not let anyone sign in.
-  it("refuses the committed example until its placeholder ID is replaced", () => {
-    expect(() => parseUserConfig(JSON.stringify(example))).toThrow(ConfigError);
-    expect(() => parseUserConfig(JSON.stringify({ ...example, allowed_github_ids: [42] }))).not.toThrow();
+  it("accepts the committed example, and a file that still has the GitHub list", () => {
+    expect(() => parseUserConfig(JSON.stringify(example))).not.toThrow();
+    expect(parseUserConfig(JSON.stringify({ allowed_github_ids: [42], max_running: 2 })).max_running).toBe(2);
   });
 
   it("allows only the models it names, and can add one", () => {

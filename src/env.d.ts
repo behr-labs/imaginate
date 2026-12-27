@@ -6,6 +6,11 @@ declare global {
   interface Env {
     /** Worker secrets, set with `wrangler secret put`. */
     OPENROUTER_API_KEY: string;
+    /** A random value that signs the panel's ten-minute addresses behind Access. scripts/secrets.ts makes it. */
+    LINK_KEY: string;
+    /** JSON: the Access application and who may sign in. Setting it switches the GitHub sign-in off. */
+    ACCESS_CONFIG?: string;
+    /** For the GitHub sign-in only. */
     GITHUB_CLIENT_ID: string;
     GITHUB_CLIENT_SECRET: string;
     /** Optional JSON settings. Missing or blank means all defaults. */
