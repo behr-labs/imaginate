@@ -128,7 +128,7 @@ try {
   const names = listed.status === 0 ? secretNames(listed.stdout) : undefined;
   const missing = names === undefined ? [] : missingSecrets(names);
   if (missing.length > 0) {
-    console.log(`Still to be set for the Cloudflare Access sign-in: ${missing.join(", ")}. See INSTALL.md.`);
+    console.log(`Not usable yet: ${missing.join(", ")} still to be set. See INSTALL.md.`);
     console.log("");
   }
   console.log(`Written to ${path}`);

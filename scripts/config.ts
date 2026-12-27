@@ -16,7 +16,5 @@ const settings = uploadConfig({
   parse: parseUserConfig,
 });
 if (typeof settings === "object" && settings !== null && "allowed_github_ids" in settings) {
-  console.log(
-    "config: allowed_github_ids serves the older GitHub sign-in only. scripts/access.ts sets who may sign in.",
-  );
+  console.log("config: allowed_github_ids is no longer used. Who may sign in is set by scripts/access.ts.");
 }

@@ -116,8 +116,9 @@ can be written to by others. A folder you name in `IMAGINATE_OUT_DIR` is used
 as it is, without that check: name one that no other account can write to, in
 a place where no other account can write to the folders above it either.
 
-Until steps 4 to 6 are done, a new Worker lets nobody in, because no list says
-who may sign in. It answers `GET /health` with its name, version and commit.
+Until steps 4 to 6 are done, the Worker answers every request with
+`server_misconfigured`. That is on purpose: with no list of who may sign in, it
+serves nobody.
 
 ## 4. Put Cloudflare Access in front
 
@@ -467,40 +468,37 @@ Take their address out of the rule in Access, and out of `access.json`, then run
 Worker checks its list on every request, so their next call is refused, and their share links stop
 working too (unless another address on the list has the same owner). To end their session at once,
 revoke it in Access as well. Their pictures stay in the bucket, under their owner name, until you
-delete them. If you moved from the GitHub sign-in, take their number out of `allowed_github_ids` too and
-run `just config`, or going back would let them in again.
+delete them.
 
 ### Moving from the GitHub sign-in
 
-Earlier versions signed people in through GitHub. This version can do both, one at a time: until an
-`ACCESS_CONFIG` is set it signs people in through GitHub as before, and from the moment one is set it
-takes Cloudflare Access and nothing else. **The next version removes the GitHub sign-in**, so move
-before you update to it.
+Versions before 1.0.0 signed people in through GitHub. This version cannot: until an `ACCESS_CONFIG`
+is set it serves nobody. If your deployment already signs people in through Cloudflare Access, there is
+nothing to do but deploy, and then "Tidying up" below.
 
-Nothing stored is moved or changed: pictures are filed under a name, which until now is the person's
-numeric GitHub user ID, so you tell Access to use that same name. The connector does not work between
-steps 3 and 5, a few minutes. Share links keep working, but for the moment in step 3 before the public
-paths are saved.
+Nothing stored is moved or changed: pictures are filed under a name, which in those versions is the
+person's numeric GitHub user ID, so you tell Access to use that same name. The connector does not work
+between steps 2 and 5, a few minutes. Share links keep working, but for the moment in step 2 before the
+public paths are saved.
 
-1. Run `just deploy`. The sign-in is still the old one.
-2. Run `just secrets LINK_KEY`. Nothing uses it yet.
-3. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
+1. With the new code checked out, run `just secrets LINK_KEY`. The running version does not use it yet.
+2. Make the Access application (step 4 above), with its four public paths. From now on Access refuses
    the old connector.
-4. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
-   the number you have in `allowed_github_ids`. Run `just access`, then the checks in step 6. Reload
-   any chat that has a panel open.
+3. Write `~/.config/imaginate/access.json` as in step 6, with your numeric GitHub ID as the `owner`:
+   the number you have in `allowed_github_ids`. Run `just access`.
+4. Run `just deploy`, then the checks in step 6. Reload any chat that has a panel open.
 5. Remove the connector in claude.ai and add it again (step 7). Check that `list_pictures` shows your
    earlier pictures. If it shows none, `owner` is not the right number: correct it and run
    `just access` again. With more than one person, check each number before you run it: a person given
    someone else's number sees that person's pictures and can delete them.
 
-**Going back**, while you run this version: check that `allowed_github_ids` holds only the people you
-still want, and run `just config` if you changed it. Then run `npx --no-install wrangler secret delete ACCESS_CONFIG`,
-delete the Access application, and add the connector again with its old client ID.
-
-**Tidying up**, once you are sure you will not go back: delete the secrets `GITHUB_CLIENT_ID` and
-`GITHUB_CLIENT_SECRET` (`npx --no-install wrangler secret delete <NAME>`), the GitHub OAuth app,
+**Tidying up**, once the new sign-in works. After this there is no way back to the GitHub sign-in.
+Delete the secrets `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`
+(`npx --no-install wrangler secret delete <NAME>`), the KV namespace `imaginate-oauth-kv` (find its ID
+with `npx --no-install wrangler kv namespace list`, then
+`npx --no-install wrangler kv namespace delete --namespace-id <ID>`), the GitHub OAuth app,
 `clients.json` in the private folder, and `allowed_github_ids` in `config.json`. Then run `just config`.
+Deploy this version first: the one before it still uses the namespace.
 
 ### Tearing a deployment down
 
@@ -508,7 +506,8 @@ delete the Access application, and add the connector again with its old client I
 2. Delete the Worker: `npx --no-install wrangler delete`.
 3. Delete the Access application, in Zero Trust.
 4. Empty and delete the bucket in the dashboard, under R2 (`imaginate-pictures`). **This deletes every picture.** Save what you want to keep first.
-5. Delete the index: `npx --no-install wrangler d1 delete imaginate-index`.
+5. Delete the index: `npx --no-install wrangler d1 delete imaginate-index`. If the deployment ever used
+   the GitHub sign-in, delete its KV namespace too: see "Tidying up" above.
 6. Revoke the OpenRouter key.
 7. Move `~/.config/imaginate/` to the Bin if you no longer need your configuration.
 

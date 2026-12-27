@@ -5,11 +5,10 @@ import type { AccessSession } from "../src/access.ts";
 import { parseAccessConfig } from "../src/config/access.ts";
 import { ConfigError } from "../src/config/schema.ts";
 import { signPermit } from "../src/links.ts";
-import { AUD, call, EMAIL, makeWorld, OTHER_EMAIL, OWNER, rpc, signedIn } from "./access-helpers.ts";
-import { accessToken, makeWorld as makeGitHubWorld, migrate } from "./helpers.ts";
+import { AUD, call, EMAIL, makeWorld, migrate, OTHER_EMAIL, OWNER, rpc, signedIn } from "./helpers.ts";
 
 async function refusedWith(session: AccessSession | undefined, accessConfig?: unknown): Promise<unknown> {
-  const { response, message } = await rpc(makeWorld(accessConfig), session, "tools/list");
+  const { response, message } = await rpc(makeWorld({}, accessConfig), session, "tools/list");
   expect(response.status).toBe(403);
   expect(response.headers.get("cache-control")).toBe("no-store");
   for (const held of ["@", AUD, OWNER]) {
@@ -26,7 +25,7 @@ describe("the sign-in check", () => {
     expect((await rpc(makeWorld(), signedIn(), "tools/list")).response.status).toBe(200);
     expect((await rpc(makeWorld(), signedIn("Someone@Example.ORG"), "tools/list")).response.status).toBe(200);
     const listed = { aud: AUD, accounts: [{ email: "Someone@Example.org", owner: OWNER }] };
-    expect((await rpc(makeWorld(listed), signedIn(), "tools/list")).response.status).toBe(200);
+    expect((await rpc(makeWorld({}, listed), signedIn(), "tools/list")).response.status).toBe(200);
   });
 
   it("refuses everyone when Access is not in front, whatever the headers claim", async () => {
@@ -73,9 +72,9 @@ describe("the sign-in check", () => {
 
   it("does not take a foreign letter for a plain one", async () => {
     const listed = { aud: AUD, accounts: [{ email: "kim@example.org", owner: OWNER }] };
-    expect((await rpc(makeWorld(listed), signedIn("Kim@example.org"), "tools/list")).response.status).toBe(
-      200,
-    );
+    expect(
+      (await rpc(makeWorld({}, listed), signedIn("Kim@example.org"), "tools/list")).response.status,
+    ).toBe(200);
     expect(await refusedWith(signedIn(KELVIN), listed)).toBe("not_allowed");
   });
 
@@ -131,18 +130,6 @@ describe("the sign-in check", () => {
     }
   });
 
-  // The switch: a token from the GitHub sign-in is worth nothing once Access is set up.
-  it("switches the GitHub sign-in off", async () => {
-    const world = makeGitHubWorld();
-    const token = await accessToken(world);
-    const bearer = { authorization: `Bearer ${token}` };
-    expect((await rpc(world, undefined, "tools/list", {}, bearer)).response.status).toBe(200);
-    const { ACCESS_CONFIG = "", LINK_KEY } = makeWorld().env;
-    const moved = { ...world, env: { ...world.env, ACCESS_CONFIG, LINK_KEY } };
-    expect((await rpc(moved, undefined, "tools/list", {}, bearer)).message?.error).toBe("no_access_session");
-    expect((await rpc(moved, signedIn(), "tools/list")).response.status).toBe(200);
-  });
-
   it("tells a signed-in owner the version at /health, and nobody else", async () => {
     const response = await call(makeWorld(), "/health", {}, signedIn());
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -186,10 +173,10 @@ describe("the panel's addresses", () => {
       id: opened.picture_id,
       expires: Date.now() + 1000,
     } as const;
-    const old = await signPermit(permit, world.env.GITHUB_CLIENT_SECRET);
-    expect((await call(world, `/u/${old}`)).status).toBe(404);
+    const forged = await signPermit(permit, "another-secret-".padEnd(43, "x"));
+    expect((await call(world, `/u/${forged}`)).status).toBe(404);
     // Someone taken off the list.
-    const gone = makeWorld({ aud: AUD, accounts: [{ email: EMAIL, owner: "someone-else" }] });
+    const gone = makeWorld({}, { aud: AUD, accounts: [{ email: EMAIL, owner: "someone-else" }] });
     expect((await call(gone, path)).status).toBe(404);
   });
 });
@@ -197,6 +184,7 @@ describe("the panel's addresses", () => {
 describe("ACCESS_CONFIG", () => {
   const account = { email: EMAIL, owner: OWNER };
   it.each([
+    ["missing", undefined],
     ["blank", "  "],
     ["nothing", ""],
     ["not JSON", "{broken"],
@@ -219,7 +207,7 @@ describe("ACCESS_CONFIG", () => {
   ])("that is %s serves nobody and says nothing it holds", async (_name, raw) => {
     expect(() => parseAccessConfig(raw)).toThrow(ConfigError);
     const world = makeWorld();
-    world.env = { ...world.env, ACCESS_CONFIG: raw };
+    world.env = { ...world.env, ACCESS_CONFIG: raw as string };
     const { response, message } = await rpc(world, signedIn(), "tools/list");
     expect(response.status).toBe(500);
     expect(message?.error).toBe("server_misconfigured");
