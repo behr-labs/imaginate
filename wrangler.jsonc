@@ -14,11 +14,9 @@
   "logpush": false,
   // Replaced at deploy time with the deployed commit.
   "vars": { "COMMIT": "dev" },
-  // Sign-in state and tokens. No resource ID or bucket name is written here:
-  // Wrangler creates each resource on the first deploy and links it by
-  // binding name. The OAuth library requires this exact binding name.
-  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
-  // The index of pictures, share links, settings and the call log.
+  // The index of pictures, share links, settings and the call log. No resource
+  // ID or bucket name is written here: Wrangler creates each resource on the
+  // first deploy and links it by binding name.
   "d1_databases": [{ "binding": "DB", "database_name": "imaginate-index", "migrations_dir": "migrations" }],
   // The pictures. Private: the bucket has no public address, and only this Worker reads it.
   "r2_buckets": [{ "binding": "PICTURES" }],

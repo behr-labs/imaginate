@@ -1,7 +1,7 @@
 # Local secret values for `wrangler dev` (`just dev`). Copy to .dev.vars, which is gitignored, and fill in.
 # These are placeholders: never put a real value in this file.
+# There is no Cloudflare Access in front of a local run, so /mcp refuses every request there.
 OPENROUTER_API_KEY="<your-openrouter-key>"
-GITHUB_CLIENT_ID="<github-oauth-client-id>"
-GITHUB_CLIENT_SECRET="<github-oauth-client-secret>"
-# The JSON of your configuration on one line, as `just config` would upload it (see config.example.json).
-USER_CONFIG='{"allowed_github_ids": [1]}'
+LINK_KEY="<any 32 or more random characters>"
+# The JSON of your access file on one line, as `just access` would upload it (see access.example.json).
+ACCESS_CONFIG='{"aud":"0000000000000000000000000000000000000000000000000000000000000000","accounts":[{"email":"you@example.com","owner":"me"}]}'

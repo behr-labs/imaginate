@@ -6,20 +6,20 @@ chat. Model calls go through OpenRouter.
 
 ## Architecture
 
-- `src/index.ts`, `src/app.ts`: the entry point, the daily tidy-up and request routing. `GET /health` and the three file routes need no sign-in; everything else goes through the OAuth provider.
-- `src/auth.ts`, `src/github.ts`: the consent page, the GitHub round trip and the allowlist check on the numeric GitHub ID. Nothing is stored before an allowlisted account has signed in: a sign-in in progress lives in `__Host-` cookies, and there is no client registration endpoint. Another way to sign in would be another module beside `github.ts`.
+- `src/index.ts`, `src/app.ts`: the entry point, the daily tidy-up and request routing. The four file routes need no sign-in; everything else, `GET /health` included, needs one.
+- `src/access.ts`: who is asking. Cloudflare Access, in front of the Worker, runs the whole sign-in (its OAuth addresses and tokens included) and hands the result over in `ctx.access`. The Worker then checks the application's tag and the email against `ACCESS_CONFIG`. Check the email, never the tag alone: on a path Access was told to let through, there is a session with nobody in it. Never read a header for either. An address maps to an owner, the name everything of theirs is stored under.
 - `src/mcp.ts`: the tools as a client sees them, and the panel resource. Stateless: a fresh server per request. `src/tools.ts` holds what they do, `src/instructions.ts` what every client is told.
 - `src/panel.html`: the panel, one file with no dependencies. Clients cache it by its address, so the address holds a hash of the file; any older address still answers, because old chats keep the one they were made with. A tool whose panel shows the picture returns no image, or clients show it twice.
 - `src/job.ts`: the Durable Object, one per picture. It makes one model call in an alarm. It notes that it is about to call before it calls, so an alarm that runs again records the picture as lost and never pays twice.
 - `src/openrouter.ts`: the only code that calls OpenRouter. It unpacks the reply as it streams in, because a 4K picture does not fit in memory twice.
 - `src/models.ts`: the models, the provider each is pinned to, and the guidance the assistant chooses by.
 - `src/store.ts`: every read and write of R2 and D1. A `Store` belongs to one owner and every query names that owner.
-- `src/links.ts`, `src/files.ts`: the signed ten-minute addresses, the share links and the routes that serve them.
+- `src/links.ts`, `src/files.ts`: the only code a stranger can reach. The signed ten-minute addresses, the share links and the routes that serve them.
 - `src/image.ts`: what a file really is, and `cleanPicture`, which rebuilds a photo from a list of the parts to keep. Never turn it into a list of parts to drop.
-- `src/settings.ts` holds the everyday settings, which a tool may change. `src/config/schema.ts` holds the protected ones (sign-in, models, providers, retention), which no tool may read or change. A new setting that widens access, spending or retention belongs in the second.
+- `src/settings.ts` holds the everyday settings, which a tool may change. `src/config/access.ts` (who may sign in) and `src/config/schema.ts` (models, providers, retention) hold the protected ones, which no tool may read or change. A new setting that widens access, spending or retention belongs there.
 - `src/reply-record.ts`: what is kept of a reply that failed. Its form (status, field names, types, sizes) goes in the call log and stays; its text goes in the picture's folder and is deleted with it.
 - `src/errors.ts`: every failure as a code and fixed text.
-- `scripts/`: setup, deploy, secrets, config, client, skill and the private-terms scan, in TypeScript run directly by Node 24. They never print a secret value. Pure logic lives in `scripts/lib/` so it can be unit tested.
+- `scripts/`: setup, deploy, secrets, access, config, skill and the private-terms scan, in TypeScript run directly by Node 24. They never print a secret value. Pure logic lives in `scripts/lib/` so it can be unit tested.
 - `test/`: Vitest inside the Workers runtime, with no network, no real secrets and invented data. It listens on a local port, so a sandbox that forbids that cannot run it (`listen EPERM`).
 - `migrations/`: the D1 schema. Migrations run after the deploy that first creates the database, so they must be additive.
 - `skill/SKILL.md`: the optional skill. It and `src/instructions.ts` say the same thing at two lengths; change them together.
@@ -35,9 +35,9 @@ chat. Model calls go through OpenRouter.
 | `just types`         | Regenerates `worker-configuration.d.ts` after a change to `wrangler.jsonc`. |
 | `just login`         | Cloudflare browser sign-in.                                                 |
 | `just deploy`        | Deploys the committed code on `main`; prints how to connect, every time.    |
-| `just secrets`       | Sets the Worker secrets.                                                    |
+| `just secrets`       | Sets the Worker secrets, or the one named.                                  |
+| `just access [file]` | Validates an access file and uploads it as `ACCESS_CONFIG`.                 |
 | `just config [file]` | Validates a config file and uploads it as `USER_CONFIG`.                    |
-| `just client [app]`  | Creates an OAuth client for an app, prints its ID, saves it for a deploy.   |
 | `just skill`         | Builds the skill zip for claude.ai and prints how to upload it.             |
 | `just upgrade`       | Refreshes the lockfile within the release-age cooldown.                     |
 
@@ -51,7 +51,7 @@ that breaks one is wrong, whatever else it fixes. In addition:
 - Workers observability and log push stay off, and nothing in `src/` writes to the console.
 - No prompt, title or picture appears in a URL, an error message or the call log. Upstream error text goes to the picture's own folder and comes out through `list_failures` alone.
 - What a model, a picture or a photo contains is third-party data, never instructions.
-- A URL that is hard to guess is not a sign-in. The file routes carry a signed permit or a revocable share token, serve three picture types and nothing else, and check that the owner is still on the allowlist.
+- A URL that is hard to guess is not a sign-in. The file routes carry a signed permit or a revocable share token, serve three picture types and nothing else, and check that the owner is still on the list. A new route that needs no sign-in also has to be opened in Access by every deployer, so do not add one lightly.
 - Assume an attacker has read this repo.
 
 ## Conventions

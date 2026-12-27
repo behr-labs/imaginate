@@ -4,20 +4,24 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { AccessSession } from "../src/access.ts";
 import worker from "../src/index.ts";
 import { runJob } from "../src/job.ts";
 import { signPermit } from "../src/links.ts";
 import { panelUri } from "../src/mcp.ts";
 import { Store } from "../src/store.ts";
 import {
-  ALLOWED_ID,
-  accessToken,
+  AUD,
   call,
   makeWorld,
   migrate,
   ORIGIN,
-  OTHER_ID,
+  OTHER_EMAIL,
+  OTHER_OWNER,
+  OWNER,
   rpc,
+  signedIn,
+  TWO_ACCOUNTS,
   type World,
 } from "./helpers.ts";
 
@@ -34,11 +38,11 @@ interface ToolReply {
 }
 
 let world: World;
-let token: string;
+let session: AccessSession;
 let started: { owner: string; id: string }[];
 
 async function tool(name: string, args: Json = {}): Promise<ToolReply> {
-  const { message } = await rpc(world, token, "tools/call", { name, arguments: args });
+  const { message } = await rpc(world, session, "tools/call", { name, arguments: args });
   const result = message?.result as { content: ToolReply["content"]; isError?: boolean } | undefined;
   if (result === undefined) {
     throw new Error(`no result: ${JSON.stringify(message)}`);
@@ -65,7 +69,7 @@ const reply = (extra: Json = {}): Response =>
 async function made(args: Json = {}): Promise<string> {
   const { value } = await tool("make_picture", { prompt: PROMPT, title: "Copper heron", ...args });
   const id = String(value.picture_id);
-  await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+  await runJob(world.env, OWNER, id, { fetch: world.fetch });
   return id;
 }
 
@@ -94,7 +98,7 @@ beforeEach(async () => {
     }),
   };
   world.env = { ...world.env, JOBS: jobs as unknown as Env["JOBS"] };
-  token = await accessToken(world);
+  session = signedIn();
 });
 
 describe("making a picture", () => {
@@ -102,10 +106,10 @@ describe("making a picture", () => {
     const first = await tool("make_picture", { prompt: PROMPT, title: "Copper heron" });
     const id = String(first.value.picture_id);
     expect(first.isError).toBe(false);
-    expect(started).toEqual([{ owner: String(ALLOWED_ID), id }]);
+    expect(started).toEqual([{ owner: OWNER, id }]);
     expect((await tool("panel_status", { picture_id: id })).value.status).toBe("working");
 
-    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    await runJob(world.env, OWNER, id, { fetch: world.fetch });
     const status = (await tool("panel_status", { picture_id: id })).value;
     expect(status).toMatchObject({ status: "done", cost_usd: 0.031, media_type: "image/png" });
     const picture = await call(world, new URL(String(status.url)).pathname);
@@ -123,7 +127,6 @@ describe("making a picture", () => {
     world.env = {
       ...world.env,
       USER_CONFIG: JSON.stringify({
-        allowed_github_ids: [ALLOWED_ID],
         allow_safety_retention: ["gpt-image"],
       }),
     };
@@ -241,14 +244,14 @@ describe("making a picture", () => {
     const listed = await tool("list_failures");
     expect(listed.value.failures).toHaveLength(1);
     expect(JSON.stringify(listed.content)).not.toContain("heron");
-    expect(await new Store(world.env, String(OTHER_ID)).replyText(id)).toBeNull();
-    expect(await new Store(world.env, String(OTHER_ID)).failures(10)).toEqual([]);
+    expect(await new Store(world.env, OTHER_OWNER).replyText(id)).toBeNull();
+    expect(await new Store(world.env, OTHER_OWNER).failures(10)).toEqual([]);
 
     await tool("delete_picture", { picture_id: id });
     const later = (await tool("list_failures", { picture_id: id })).value;
     expect(later).toMatchObject({ failures: [{ reply_form: form }] });
     expect(later).not.toHaveProperty("provider_reply");
-    expect((await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` })).objects).toEqual([]);
+    expect((await env.PICTURES.list({ prefix: `${OWNER}/${id}/` })).objects).toEqual([]);
   });
 
   it.each([
@@ -290,24 +293,24 @@ describe("making a picture", () => {
     const { value } = await tool("make_picture", { prompt: PROMPT, title: "x" });
     const id = String(value.picture_id);
     world.modelReply = async () => {
-      await new Store(world.env, String(ALLOWED_ID)).remove([id]);
+      await new Store(world.env, OWNER).remove([id]);
       return reply();
     };
-    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
-    const left = await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` });
+    await runJob(world.env, OWNER, id, { fetch: world.fetch });
+    const left = await env.PICTURES.list({ prefix: `${OWNER}/${id}/` });
     expect(left.objects).toEqual([]);
   });
 
   it("pays once and keeps the picture when a finished job is started again", async () => {
     const id = await made();
-    await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+    await runJob(world.env, OWNER, id, { fetch: world.fetch });
     expect(world.outbound.filter((entry) => entry.url.includes("openrouter"))).toHaveLength(1);
     expect((await tool("panel_status", { picture_id: id })).value.status).toBe("done");
   });
 
   it("offers the small copy by an address that opens nothing else", async () => {
     const id = await made();
-    await env.PICTURES.put(`${ALLOWED_ID}/${id}/small`, PNG_BYTES, {
+    await env.PICTURES.put(`${OWNER}/${id}/small`, PNG_BYTES, {
       httpMetadata: { contentType: "image/png" },
     });
     await env.DB.prepare("UPDATE pictures SET has_small = 1").run();
@@ -327,7 +330,7 @@ describe("making a picture", () => {
 
 describe("the job object", () => {
   it("never makes a second call after it was cut off", async () => {
-    const owner = String(ALLOWED_ID);
+    const owner = OWNER;
     const id = crypto.randomUUID();
     const store = new Store(env, owner);
     await store.begin(
@@ -359,20 +362,15 @@ describe("the job object", () => {
 
 describe("one account's pictures", () => {
   it("do not exist for another account", async () => {
-    world = { ...makeWorld({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] }) };
-    world.modelReply = () => reply();
-    token = await accessToken(world);
+    world = makeWorld({}, TWO_ACCOUNTS);
     const id = crypto.randomUUID();
-    const store = new Store(world.env, String(ALLOWED_ID));
+    const store = new Store(world.env, OWNER);
     await env.DB.prepare(
       "INSERT INTO pictures (id, owner, kind, status, title, created_at) VALUES (?, ?, 'made', 'done', 'mine', ?)",
     )
-      .bind(id, String(ALLOWED_ID), Date.now())
+      .bind(id, OWNER, Date.now())
       .run();
-    const other = makeWorld({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] });
-    other.githubId = OTHER_ID;
-    world = other;
-    token = await accessToken(world);
+    session = signedIn(OTHER_EMAIL);
     for (const name of [
       "look_at_picture",
       "show_picture",
@@ -415,7 +413,13 @@ describe("links", () => {
     const id = await made();
     const { value } = await tool("share_picture", { picture_id: id, hours: 48 });
     const path = new URL(String(value.link)).pathname;
-    const without = { ...world, env: { ...world.env, USER_CONFIG: '{"allowed_github_ids":[1]}' } };
+    const without = {
+      ...world,
+      env: {
+        ...world.env,
+        ACCESS_CONFIG: JSON.stringify({ aud: AUD, accounts: [{ email: OTHER_EMAIL, owner: OTHER_OWNER }] }),
+      },
+    };
     expect((await call(without, path)).status).toBe(404);
     await env.DB.prepare("UPDATE shares SET expires_at = ?")
       .bind(Date.now() - 1)
@@ -425,13 +429,13 @@ describe("links", () => {
 
   it("refuses a panel address that was changed, has run out, or is for something else", async () => {
     const id = await made();
-    const secret = world.env.GITHUB_CLIENT_SECRET;
-    const permit = { use: "see", owner: String(ALLOWED_ID), id, expires: Date.now() + 1000 } as const;
+    const secret = world.env.LINK_KEY;
+    const permit = { use: "see", owner: OWNER, id, expires: Date.now() + 1000 } as const;
     const good = await signPermit(permit, secret);
     expect((await call(world, `/p/${good}`)).status).toBe(200);
     const old = await signPermit({ ...permit, expires: Date.now() - 1 }, secret);
     const upload = await signPermit({ ...permit, use: "upload" }, secret);
-    const foreign = await signPermit(permit, "another-secret");
+    const foreign = await signPermit(permit, "another-secret".padEnd(43, "x"));
     const [body, signature] = good.split(".");
     const swapped = `${btoa(JSON.stringify(["see", "1", id, permit.expires])).replaceAll("=", "")}.${signature}`;
     for (const bad of [old, upload, foreign, swapped, `${body}.`, `${body}`, "", "x.y.z"]) {
@@ -441,7 +445,7 @@ describe("links", () => {
 
   it("signs and accepts nothing when the secret is missing or empty", async () => {
     const id = await made();
-    const permit = { use: "see", owner: String(ALLOWED_ID), id, expires: Date.now() + 60_000 } as const;
+    const permit = { use: "see", owner: OWNER, id, expires: Date.now() + 60_000 } as const;
     // The key anyone could work out: the one derived from no secret at all.
     const text = new TextEncoder();
     const nothing = await crypto.subtle.importKey("raw", new Uint8Array(0), "HKDF", false, ["deriveKey"]);
@@ -462,10 +466,10 @@ describe("links", () => {
     const url = { alphabet: "base64url", omitPadding: true } as const;
     const forged = `${body.toBase64(url)}.${signature.toBase64(url)}`;
 
-    for (const secret of [undefined, ""]) {
-      const without = { ...world, env: { ...world.env, GITHUB_CLIENT_SECRET: secret as string } };
+    for (const secret of [undefined, "", "too-short"]) {
+      const without = { ...world, env: { ...world.env, LINK_KEY: secret as string } };
       expect((await call(without, `/p/${forged}`)).status, String(secret)).toBe(404);
-      await expect(signPermit(permit, secret as string)).rejects.toThrow("no secret");
+      await expect(signPermit(permit, secret as string)).rejects.toThrow("no usable secret");
     }
   });
 });
@@ -482,14 +486,14 @@ describe("photos", () => {
   it("are stored without their hidden details, once", async () => {
     const { id, response } = await upload("Garden", withSecret);
     expect(response.status).toBe(200);
-    const stored = await env.PICTURES.get(`${ALLOWED_ID}/${id}/full`);
+    const stored = await env.PICTURES.get(`${OWNER}/${id}/full`);
     expect(new Uint8Array((await stored?.arrayBuffer()) ?? new ArrayBuffer())).toEqual(PNG_BYTES);
     const listed = (await tool("list_pictures", { kind: "photo" })).value.pictures as Json[];
     expect(listed.map((entry) => entry.title)).toEqual(["Garden"]);
 
     const again = await signPermit(
-      { use: "upload", owner: String(ALLOWED_ID), id, expires: Date.now() + 1000 },
-      world.env.GITHUB_CLIENT_SECRET,
+      { use: "upload", owner: OWNER, id, expires: Date.now() + 1000 },
+      world.env.LINK_KEY,
     );
     expect((await call(world, `/u/${again}`, { method: "POST", body: PNG_BYTES })).status).toBe(400);
   });
@@ -531,7 +535,7 @@ describe("photos", () => {
   it("are refused, and nothing is stored, when they cannot be cleaned", async () => {
     const { id, response } = await upload("Odd", new TextEncoder().encode("<svg onload=alert(1)>"));
     expect(response.status).toBe(400);
-    expect(await env.PICTURES.get(`${ALLOWED_ID}/${id}/full`)).toBeNull();
+    expect(await env.PICTURES.get(`${OWNER}/${id}/full`)).toBeNull();
   });
 });
 
@@ -549,11 +553,12 @@ describe("settings, sets and the guide", () => {
     expect(settings.presets["team look"]).toEqual({ look: "Invented teal and sand." });
     expect(settings.presets.minimal).toEqual({ look: "Mine." });
     expect(settings.presets.watercolour).toBeDefined();
-    expect(JSON.stringify(guide)).not.toContain(String(ALLOWED_ID));
+    expect(JSON.stringify(guide)).not.toContain(OWNER);
   });
 
   it("offers no way to a protected setting", async () => {
     for (const args of [
+      { accounts: [{ email: OTHER_EMAIL, owner: OWNER }] },
       { allowed_github_ids: [1] },
       { allowed_models: ["x"] },
       { require_zero_retention: false },
@@ -579,13 +584,13 @@ describe("settings, sets and the guide", () => {
     expect((await tool("delete_picture", { picture_id: id })).value.error).toBe("in_a_set");
     await tool("delete_reference_set", { name: "heron" });
     expect((await tool("delete_picture", { picture_id: id })).isError).toBe(false);
-    expect((await env.PICTURES.list({ prefix: `${ALLOWED_ID}/${id}/` })).objects).toEqual([]);
+    expect((await env.PICTURES.list({ prefix: `${OWNER}/${id}/` })).objects).toEqual([]);
   });
 
   it("removes a failed picture's prompt after a day", async () => {
     world.modelReply = () => new Response("", { status: 400 });
     const id = await made();
-    const prefix = `${ALLOWED_ID}/${id}/`;
+    const prefix = `${OWNER}/${id}/`;
     await worker.scheduled({} as ScheduledController, world.env);
     expect((await env.PICTURES.list({ prefix })).objects).toHaveLength(2);
     await env.DB.prepare("UPDATE pictures SET created_at = 1 WHERE id = ?").bind(id).run();
@@ -613,7 +618,7 @@ describe("settings, sets and the guide", () => {
 describe("the panel", () => {
   it("is offered at an address of its own, and an old address still works", async () => {
     const uri = await panelUri();
-    const { message } = await rpc(world, token, "tools/list");
+    const { message } = await rpc(world, session, "tools/list");
     const { tools } = (message?.result ?? { tools: [] }) as {
       tools: { name: string; _meta?: { ui?: Json } }[];
     };
@@ -624,7 +629,7 @@ describe("the panel", () => {
       expect(ui[name]).toEqual({ visibility: ["app"] });
     }
     for (const address of [uri, "ui://imaginate/panel-000000000000.html"]) {
-      const read = await rpc(world, token, "resources/read", { uri: address });
+      const read = await rpc(world, session, "resources/read", { uri: address });
       const { contents } = (read.message?.result ?? { contents: [] }) as { contents: Json[] };
       const [content] = contents;
       expect(content).toMatchObject({
@@ -648,7 +653,7 @@ describe("several versions", () => {
     expect(new Set(made).size).toBe(4);
     expect(started.map((job) => job.id).sort()).toEqual([...made].sort());
     for (const id of made) {
-      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+      await runJob(world.env, OWNER, id, { fetch: world.fetch });
     }
     expect(calls()).toHaveLength(4);
     const shown = (await tool("panel_versions", { group_id: value.group_id })).value.versions as Json[];
@@ -696,7 +701,7 @@ describe("several versions", () => {
     expect((await ask({ models: ["nano-banana", "someone/else"] })).value.error).toBe("unknown_model");
     world.env = {
       ...world.env,
-      USER_CONFIG: JSON.stringify({ allowed_github_ids: [ALLOWED_ID], max_running: 2 }),
+      USER_CONFIG: JSON.stringify({ max_running: 2 }),
     };
     expect((await ask({ versions: 3 })).value.error).toBe("too_many_versions");
     expect((await tool("picture_guide")).value.max_versions).toBe(2);
@@ -726,13 +731,11 @@ describe("several versions", () => {
   it("asks first when nobody knows the price, and refuses a model that makes only 4K", async () => {
     const base = { provider: "example-host", good_for: "invented tests", ratios: ["1:1"] };
     world = makeWorld({
-      allowed_github_ids: [ALLOWED_ID],
       extra_models: {
         unpriced: { ...base, id: "example/painter-1", name: "Unpriced" },
         large: { ...base, id: "example/painter-2", name: "Large", sizes: ["4K"], usd: { "4K": 0.01 } },
       },
     });
-    token = await accessToken(world);
     expect((await ask({ versions: 2, models: ["unpriced"] })).value.error).toBe("needs_confirmation");
     const { value } = await ask({ versions: 2, models: ["unpriced"], confirmed: true });
     expect(value.likely_usd).toBeNull();
@@ -744,7 +747,7 @@ describe("several versions", () => {
     const [first, second] = ids(value);
     expect((await tool("panel_choose", { picture_id: first })).value.error).toBe("not_ready");
     for (const id of ids(value)) {
-      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+      await runJob(world.env, OWNER, id, { fetch: world.fetch });
     }
     await tool("panel_choose", { picture_id: first });
     await tool("panel_choose", { picture_id: second });
@@ -755,13 +758,12 @@ describe("several versions", () => {
   });
 
   it("do not exist for another account", async () => {
-    world.env = { ...world.env, USER_CONFIG: JSON.stringify({ allowed_github_ids: [ALLOWED_ID, OTHER_ID] }) };
+    world.env = { ...world.env, ACCESS_CONFIG: JSON.stringify(TWO_ACCOUNTS) };
     const { value } = await ask({ versions: 2 });
     for (const id of ids(value)) {
-      await runJob(world.env, String(ALLOWED_ID), id, { fetch: world.fetch });
+      await runJob(world.env, OWNER, id, { fetch: world.fetch });
     }
-    world.githubId = OTHER_ID;
-    token = await accessToken(world);
+    session = signedIn(OTHER_EMAIL);
     expect((await tool("panel_versions", { group_id: value.group_id })).value.error).toBe("not_found");
     expect((await tool("panel_choose", { picture_id: ids(value)[0] })).value.error).toBe("not_found");
   });

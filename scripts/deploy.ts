@@ -3,15 +3,14 @@
 // Refuses a working tree with uncommitted changes and any branch but main,
 // applies pending D1 migrations if the config declares a database, deploys
 // with the commit passed to the Worker as a variable, then prints the Worker
-// URL, what the connector dialog in claude.ai asks for (the connector URL and
-// the client ID `just client` saved on this computer) and the three values a
-// GitHub OAuth app needs. The addresses are written to deploy.json in the
-// output directory.
+// URL, what the connector dialog in claude.ai asks for and any secret that is
+// still to be set. The addresses are written to deploy.json in the output
+// directory.
 //
 // It prints all of this on every deploy, so the instructions are always in
-// one place. It never makes a client: that is `just client`.
+// one place.
 //
-// Wrangler runs without a terminal attached on purpose: when it creates KV or
+// Wrangler runs without a terminal attached on purpose: when it creates R2 or
 // D1 resources interactively it writes their IDs back into wrangler.jsonc, and
 // resource IDs must stay out of tracked files.
 
@@ -19,13 +18,10 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capture, fail, WRANGLER, writeResult } from "./lib/run.ts";
-import { connectorInstructions, savedClientId } from "./lib/saved-clients.ts";
-import { loadSavedClients } from "./lib/saved-clients-file.ts";
-import { workerName } from "./lib/store-client.ts";
+import { missingSecrets, secretNames } from "./lib/setup-plan.ts";
 
 const CONFIG_FILE = "wrangler.jsonc";
 const MIGRATIONS_DIR = "migrations";
-const OAUTH_APP_NAME = "Imaginate";
 
 function git(args: readonly string[]): string {
   const result = capture(["git", ...args]);
@@ -88,8 +84,6 @@ if (git(["status", "--porcelain"]) !== "") {
   fail("deploy: the working tree has uncommitted changes. Commit or stash them first.");
 }
 const commit = git(["rev-parse", "HEAD"]);
-// Read before anything is deployed: the saved client IDs are kept by Worker name.
-const worker = workerName();
 
 const scratch = mkdtempSync(join(tmpdir(), "imaginate-deploy-"));
 const outputFile = join(scratch, "wrangler-output.ndjson");
@@ -118,36 +112,25 @@ try {
   if (url === undefined) {
     fail("deploy: the Worker is deployed, but its URL was not found in Wrangler's output.");
   }
-  const result = {
-    commit,
-    worker_url: url,
-    connector_url: `${url}/mcp`,
-    github_oauth_app: {
-      application_name: OAUTH_APP_NAME,
-      homepage_url: url,
-      authorization_callback_url: `${url}/callback`,
-    },
-  };
+  const result = { commit, worker_url: url, connector_url: `${url}/mcp` };
   const path = writeResult("deploy.json", result);
 
   console.log("");
   console.log(`Worker URL:     ${result.worker_url}`);
   console.log(`Connector URL:  ${result.connector_url}`);
   console.log("");
-  const saved = loadSavedClients();
-  for (const line of connectorInstructions({
-    connectorUrl: result.connector_url,
-    claudeClientId: savedClientId(saved, worker, "claude"),
-    claudeCodeClientId: savedClientId(saved, worker, "claude-code"),
-  })) {
-    console.log(line);
+  console.log(
+    "In claude.ai: Settings > Connectors > Add custom connector. Give it the connector URL and leave",
+  );
+  console.log("the OAuth client ID and secret empty: Cloudflare Access asks you to sign in.");
+  console.log("");
+  const listed = capture([...WRANGLER, "secret", "list", "--format", "json"]);
+  const names = listed.status === 0 ? secretNames(listed.stdout) : undefined;
+  const missing = names === undefined ? [] : missingSecrets(names);
+  if (missing.length > 0) {
+    console.log(`Not usable yet: ${missing.join(", ")} still to be set. See INSTALL.md.`);
+    console.log("");
   }
-  console.log("");
-  console.log("GitHub OAuth app, first setup only (Settings > Developer settings > OAuth Apps > New):");
-  console.log(`  Application name:            ${result.github_oauth_app.application_name}`);
-  console.log(`  Homepage URL:                ${result.github_oauth_app.homepage_url}`);
-  console.log(`  Authorization callback URL:  ${result.github_oauth_app.authorization_callback_url}`);
-  console.log("");
   console.log(`Written to ${path}`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });

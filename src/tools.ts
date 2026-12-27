@@ -449,7 +449,7 @@ export async function deleteSet(context: ToolContext, name: string) {
 async function permit(context: ToolContext, use: Permit["use"], id: string): Promise<string> {
   return signPermit(
     { use, owner: context.store.owner, id, expires: Date.now() + PANEL_LINK_MS },
-    context.env.GITHUB_CLIENT_SECRET,
+    context.env.LINK_KEY,
   );
 }
 

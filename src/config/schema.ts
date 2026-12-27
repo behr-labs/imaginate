@@ -1,12 +1,11 @@
-// Schema for the USER_CONFIG secret: the protected settings. They decide who
-// may sign in, which models and providers may be called, and the retention
-// rule, so they change only through a file uploaded from the deployer's
-// computer (`scripts/config.ts`). No tool can read or change them. Everyday
-// settings, which a tool can change, are in src/settings.ts.
+// Schema for the USER_CONFIG secret: the protected settings. They decide
+// which models and providers may be called, and the retention rule, so they
+// change only through a file uploaded from the deployer's computer
+// (`scripts/config.ts`). No tool can read or change them. Who may sign in is in
+// access.ts. Everyday settings, which a tool can change, are in src/settings.ts.
 //
 // Fail closed: an unknown key, a wrong type or malformed JSON is an error, and
-// the Worker refuses to serve. A missing or empty value means "all defaults",
-// which includes an empty sign-in allowlist that refuses everyone.
+// the Worker refuses to serve. A missing or empty value means "all defaults".
 
 import { z } from "zod";
 
@@ -36,7 +35,10 @@ const model = z.strictObject({
 });
 
 export const userConfigSchema = z.strictObject({
-  allowed_github_ids: z.array(z.number().int().positive()).max(100).default([]),
+  // Not read any more: the version that signed in through GitHub kept its list
+  // here. It is still accepted, so that one uploaded file serves both versions
+  // while going back is possible. It lets nobody in.
+  allowed_github_ids: z.unknown().optional(),
   // Keys from src/models.ts or `extra_models`. Left out: all of them.
   allowed_models: z.array(key).min(1).max(30).optional(),
   extra_models: z.record(key, model).default({}),
@@ -53,9 +55,20 @@ export const userConfigSchema = z.strictObject({
 
 export type UserConfig = z.infer<typeof userConfigSchema>;
 
-/** Raised when USER_CONFIG cannot be used. The message never contains configured values. */
+/** Raised when a configuration secret cannot be used. The message never contains configured values. */
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
+}
+
+/** What is wrong, as paths and rule names only: never a configured value. */
+export function problemsOf(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      // The deployer chooses the names of extra models, so they count as values too.
+      const safe = issue.path[0] === "extra_models" ? issue.path.slice(0, 1) : issue.path;
+      return `${safe.length > 0 ? safe.join(".") : "(root)"}: ${issue.code}`;
+    })
+    .join("; ");
 }
 
 /**
@@ -73,13 +86,7 @@ export function parseUserConfig(raw: string | undefined): UserConfig {
   }
   const result = userConfigSchema.safeParse(input);
   if (!result.success) {
-    // Paths and rule descriptions only, never a configured value.
-    const problems = result.error.issues.map((issue) => {
-      // The deployer chooses the names of extra models, so they count as values too.
-      const safe = issue.path[0] === "extra_models" ? issue.path.slice(0, 1) : issue.path;
-      return `${safe.length > 0 ? safe.join(".") : "(root)"}: ${issue.code}`;
-    });
-    throw new ConfigError(`USER_CONFIG is invalid: ${problems.join("; ")}`);
+    throw new ConfigError(`USER_CONFIG is invalid: ${problemsOf(result.error)}`);
   }
   return result.data;
 }

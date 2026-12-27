@@ -15,7 +15,6 @@ describe("USER_CONFIG parsing", () => {
   it("uses every default when the value is missing or blank", () => {
     for (const raw of [undefined, "", "  \n"]) {
       const config = parseUserConfig(raw);
-      expect(config.allowed_github_ids).toEqual([]);
       expect(config.require_zero_retention).toBe(true);
       expect([...allowedModels(config).keys()]).toEqual(["nano-banana", "nano-banana-2", "mai"]);
     }
@@ -35,10 +34,9 @@ describe("USER_CONFIG parsing", () => {
     ]);
   });
 
-  // An example uploaded unchanged must not let anyone sign in.
-  it("refuses the committed example until its placeholder ID is replaced", () => {
-    expect(() => parseUserConfig(JSON.stringify(example))).toThrow(ConfigError);
-    expect(() => parseUserConfig(JSON.stringify({ ...example, allowed_github_ids: [42] }))).not.toThrow();
+  it("accepts the committed example, and a file from the version that signed in through GitHub", () => {
+    expect(() => parseUserConfig(JSON.stringify(example))).not.toThrow();
+    expect(parseUserConfig(JSON.stringify({ allowed_github_ids: [42], max_running: 2 })).max_running).toBe(2);
   });
 
   it("allows only the models it names, and can add one", () => {
@@ -53,8 +51,6 @@ describe("USER_CONFIG parsing", () => {
     ["malformed JSON", "{not json"],
     ["a non-object", "[1,2]"],
     ["an unknown key", JSON.stringify({ allow_everyone: true })],
-    ["a login name instead of a numeric ID", JSON.stringify({ allowed_github_ids: ["someone"] })],
-    ["a negative ID", JSON.stringify({ allowed_github_ids: [-1] })],
     ["an empty model list", JSON.stringify({ allowed_models: [] })],
     [
       "a model without a provider",

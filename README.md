@@ -71,13 +71,23 @@ which asks one question at a time.
 There are two kinds of setting, on purpose.
 
 **Protected settings** decide who may sign in, which models and providers may
-be called, and the retention rule. They live in one file on your computer,
-`~/.config/imaginate/config.json`, uploaded with `just config`. No tool can
-read or change them, so nothing said in a chat can either.
+be called, and the retention rule. They live in two files on your computer, in
+`~/.config/imaginate/`. No tool can read or change them, so nothing said in a
+chat can either.
+
+`access.json`, uploaded with `just access`, says who may sign in. It is needed:
+without it the server refuses everything.
+
+| Setting            | Meaning                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `aud`              | The audience tag of the Cloudflare Access application in front of the server.                                                   |
+| `accounts[].email` | The address a person signs in with. One entry for each person.                                                                  |
+| `accounts[].owner` | The name that person's pictures are filed under. Never change it once there are pictures: the server would show an empty store. |
+
+`config.json`, uploaded with `just config`, holds the rest. It is optional.
 
 | Setting                  | Default | Meaning                                                                                      |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------- |
-| `allowed_github_ids`     | none    | Numeric GitHub user IDs that may sign in. Empty refuses everyone.                            |
 | `allowed_models`         | all     | The model keys that may be used.                                                             |
 | `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model).                         |
 | `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                                         |
@@ -92,13 +102,13 @@ the credit limit on your OpenRouter key, so set one.
 
 ## Where things are kept
 
-| What                                                   | Where                                                 | How long                                                                                                                         |
-| ------------------------------------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Pictures, their prompts, your photos                   | A private R2 bucket in your Cloudflare account        | Until you delete them, or the number of days you set. A picture that failed goes within two days, with what the provider replied |
-| Titles, sizes, costs, settings, sets                   | A D1 database in the same account                     | With the picture. A row of call figures stays: ids, model, size, time, cost and the form of a failed reply, with no words in it  |
-| Sign-in tokens                                         | A KV namespace, hashed                                | Until they expire                                                                                                                |
-| Prompts and chosen reference pictures, sent to a model | OpenRouter and the one provider pinned for that model | Their terms: see below                                                                                                           |
-| What the chat shows                                    | Claude, under your plan's terms                       | As for any chat                                                                                                                  |
+| What                                                   | Where                                                                              | How long                                                                                                                         |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Pictures, their prompts, your photos                   | A private R2 bucket in your Cloudflare account                                     | Until you delete them, or the number of days you set. A picture that failed goes within two days, with what the provider replied |
+| Titles, sizes, costs, settings, sets                   | A D1 database in the same account                                                  | With the picture. A row of call figures stays: ids, model, size, time, cost and the form of a failed reply, with no words in it  |
+| Sign-ins, and a log of who signed in and when          | Cloudflare Access, in the same account. The server itself keeps nothing about them | As long as you set in Access, and its log as long as your plan keeps it                                                          |
+| Prompts and chosen reference pictures, sent to a model | OpenRouter and the one provider pinned for that model                              | Their terms: see below                                                                                                           |
+| What the chat shows                                    | Claude, under your plan's terms                                                    | As for any chat                                                                                                                  |
 
 Titles are yours to choose, and Claude writes them: they are in the index as
 plain text, as are the names of your sets and presets.
@@ -114,7 +124,7 @@ Four parties see something:
 
 ### Security invariants
 
-1. Only GitHub accounts whose numeric ID is on the allowlist can sign in or use a tool. The login name is never the check.
+1. Two locks stand before every tool. Cloudflare Access signs the caller in before a request reaches the server, and the server then checks for itself that the sign-in is for its own Access application and that the address is on its own list. No header is trusted for either. Only the four picture addresses (`/p`, `/t`, `/u`, `/s`) answer without a sign-in, and each checks its own permission.
 2. Every model call names one allowed model and one provider, with fallbacks off and data collection denied. There is one code path that makes it.
 3. One account never sees another's pictures. Every query names the owner.
 4. The bucket has no public address. A picture leaves it only for a signed-in tool call, a signed address that lasts ten minutes, or a share link.
@@ -133,7 +143,8 @@ Four parties see something:
 - **Someone who can use your Claude account can use this server**, up to the credit limit on your OpenRouter key.
 - **Text inside a picture, or in a page Claude reads, may try to steer Claude.** The worst it can do here is make, delete or share your pictures or change everyday settings. Keep those tools on "ask first" if that matters to you.
 - **Deleted from the bucket is not deleted everywhere.** Cloudflare can restore the database, with titles in it, for some days, and a chat keeps what it was shown.
-- **Anyone who knows the address can use up the day's free requests.** Cloudflare's free plan stops answering when they run out.
+- **The four picture addresses are open to the internet.** A panel and the holder of a share link cannot sign in. A stranger gets nothing from them but "not found", yet can use up the day's free requests with them, and Cloudflare's free plan stops answering when those run out.
+- **Whoever controls your Cloudflare account controls the sign-in**, as well as the storage.
 
 ## Good to know
 
@@ -160,7 +171,7 @@ to expect from a change you send.
 The advice on writing prompts (describe a scene rather than list keywords,
 quote exact words, name only the change in an edit) owes much to
 [banana-claude](https://github.com/AgriciDaniel/banana-claude) (MIT). The
-sign-in and the scripts come from
+scripts come from
 outside-view (MIT).
 
 ## Licence

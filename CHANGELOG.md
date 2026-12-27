@@ -5,6 +5,24 @@ connector is affected.
 
 ## Unreleased
 
+**Breaking: the sign-in is now Cloudflare Access, and only that.** Access stops
+a stranger before the server's own code runs, and the server no longer runs a
+sign-in or stores anything about one. The GitHub sign-in, `just client` and the
+KV namespace are gone. `GET /health` now needs a sign-in too. The picture
+addresses (`/p`, `/t`, `/u` and share links under `/s`) work as before, and
+existing pictures, settings and share links are kept. This needs a new major
+version: 1.0.0.
+
+Whoever runs a deployment must act: until the steps in "Moving from the GitHub
+sign-in" in INSTALL.md are done, the new version refuses every request. New
+secrets: `ACCESS_CONFIG` (`just access`) and `LINK_KEY` (`just secrets`), which
+signs the panel's ten-minute addresses in place of the GitHub client secret.
+`allowed_github_ids` is still accepted in the configuration file but no longer
+does anything.
+
+Skill: unchanged. Connector: remove it and add it again, with the client ID and
+secret left empty.
+
 Fixed: with the GitHub client secret missing, not only empty, the short-lived
 picture and upload addresses were signed with a key anyone could work out. The
 server now refuses to sign or accept one. A server with its secrets set was

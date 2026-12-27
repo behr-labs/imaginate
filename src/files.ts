@@ -1,4 +1,6 @@
-// The routes that serve a picture or take a photo without a sign-in.
+// The routes that serve a picture or take a photo without a sign-in. They are
+// the only paths that Cloudflare Access must let through (INSTALL.md), so each
+// checks its own permission and does nothing without it.
 //
 //   GET  /p/<permit>   one picture, for ten minutes, for the panel
 //   GET  /t/<permit>   its small copy, the same way
@@ -9,8 +11,9 @@
 // A stored file is served only as one of three picture types, with sniffing
 // off and a policy that lets it run nothing.
 
+import { isOwner } from "./access.ts";
 import { readCappedBody } from "./body.ts";
-import type { UserConfig } from "./config/schema.ts";
+import type { AccessConfig } from "./config/access.ts";
 import { PictureError } from "./errors.ts";
 import { readPermit, shareHash } from "./links.ts";
 import { findShare, Store } from "./store.ts";
@@ -73,12 +76,7 @@ function uploadPage(): Response {
   });
 }
 
-/** An owner is recorded as their GitHub ID. A link of someone taken off the list stops working at once. */
-function stillAllowed(owner: string, config: UserConfig): boolean {
-  return config.allowed_github_ids.some((id) => String(id) === owner);
-}
-
-export async function handleFile(request: Request, env: Env, config: UserConfig): Promise<Response> {
+export async function handleFile(request: Request, env: Env, config: AccessConfig): Promise<Response> {
   const { pathname } = new URL(request.url);
   const route = pathname[1];
   const token = pathname.slice(3);
@@ -91,7 +89,8 @@ export async function handleFile(request: Request, env: Env, config: UserConfig)
       return gone(HEADERS);
     }
     const found = await findShare(env.DB, await shareHash(token));
-    if (found === null || !stillAllowed(found.owner, config)) {
+    // A link of someone taken off the list stops working at once.
+    if (found === null || !isOwner(found.owner, config)) {
       return gone(HEADERS);
     }
     return serveFull(new Store(env, found.owner), found.picture_id, HEADERS);
@@ -112,8 +111,8 @@ export async function handleFile(request: Request, env: Env, config: UserConfig)
     return new Response(null, { status: 405, headers: { ...PANEL_HEADERS, allow: allow.join(", ") } });
   }
   const use = route === "u" ? "upload" : route === "t" ? "small" : "see";
-  const permit = await readPermit(token, use, env.GITHUB_CLIENT_SECRET, Date.now());
-  if (permit === null || !stillAllowed(permit.owner, config)) {
+  const permit = await readPermit(token, use, env.LINK_KEY, Date.now());
+  if (permit === null || !isOwner(permit.owner, config)) {
     return gone(PANEL_HEADERS);
   }
   const store = new Store(env, permit.owner);

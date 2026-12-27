@@ -1,48 +1,40 @@
 // A first deployment from start to finish, one question at a time.
 //
 // It runs the same scripts the numbered steps of INSTALL.md run by hand
-// (deploy, secrets, config, client), in order, and stops to explain the two
-// steps no script can do: creating the GitHub OAuth app, and adding the
-// connector in claude.ai. It holds no logic of its own about the deployment.
+// (deploy, secrets, access, config), in order, and stops to explain the two
+// steps no script can do: making the Cloudflare Access application, and adding
+// the connector in claude.ai. It holds no logic of its own about the deployment.
 //
 // Safe to run again: a step that is already done is skipped or asked about,
 // never repeated blindly. So a run that stopped halfway is continued by
 // running it again.
 //
-// It never sees a secret. The three secret values are typed into Wrangler's
-// hidden prompt by scripts/secrets.ts and go straight to Cloudflare. The one
-// file it writes is the settings file in the private folder, and only when
-// there is none: it holds a GitHub user ID, which is public.
-//
-// The one request it makes itself is to GitHub's public API, to look up the
-// numeric ID of a login the person typed. Typing the ID instead makes none.
+// It never sees a secret. The OpenRouter key is typed into Wrangler's hidden
+// prompt by scripts/secrets.ts and goes straight to Cloudflare. The one file it
+// writes is the access file in the private folder, and only when there is none:
+// it holds the address you sign in with.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline/promises";
-import { CONFIG_FILE, PRIVATE_DIR } from "./lib/private-files.ts";
+import { ACCESS_FILE, CONFIG_FILE, PRIVATE_DIR } from "./lib/private-files.ts";
 import { capture, fail, interactive, outDir, WRANGLER } from "./lib/run.ts";
-import { savedClientId } from "./lib/saved-clients.ts";
-import { loadSavedClients } from "./lib/saved-clients-file.ts";
 import {
-  accountByIdUrl,
-  accountUrl,
   alreadyDeployed,
+  CLAUDE_REDIRECTS,
+  DEFAULT_OWNER,
   type DeployRecord,
-  firstConfigText,
-  foundAccount,
+  firstAccessText,
   MIN_NODE_MAJOR,
   missingSecrets,
   nodeIsNewEnough,
-  readAccount,
+  PUBLIC_PATHS,
   readDeployRecord,
   readYesNo,
   secretNames,
 } from "./lib/setup-plan.ts";
-import { workerName } from "./lib/store-client.ts";
 
-const STEPS = 7;
-const LOOKUP_TIMEOUT_MS = 15_000;
+const STEPS = 6;
 const began = Date.now();
 
 function step(n: number, title: string): void {
@@ -84,52 +76,25 @@ function headCommit(): string {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-/** Asks GitHub's public API for the account at this address. Undefined on any failure. */
-async function lookUp(url: string): Promise<{ id: number; login: string } | undefined> {
-  try {
-    const response = await fetch(url, {
-      headers: { accept: "application/vnd.github+json", "user-agent": "imaginate-setup" },
-      redirect: "error",
-      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    });
-    return response.ok ? foundAccount(await response.json()) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function askForAccountId(terminal: Interface): Promise<number> {
+async function askForAccess(terminal: Interface): Promise<string> {
   for (;;) {
-    const account = readAccount(await ask(terminal, "Your GitHub login (or your numeric GitHub user ID):"));
-    if (account.kind === "id") {
-      // An ID is checked too: a typo, or a login made of digits, would let someone else in.
-      console.log("Looking the ID up on GitHub...");
-      const owner = await lookUp(accountByIdUrl(account.id));
-      if (owner === undefined) {
-        console.log("GitHub did not return a personal account for that ID. Type your login instead.");
-        continue;
-      }
-      if (await confirm(terminal, `That ID is ${owner.login}. Is that you?`, false)) {
-        return owner.id;
-      }
-      continue;
+    const aud = await ask(terminal, "The application's audience tag (AUD), 64 characters:");
+    const email = await ask(terminal, "The email address you sign in to Cloudflare with:");
+    console.log(
+      "Your pictures are filed under a short name, which must never change later. If this deployment",
+    );
+    console.log(
+      "used to sign in through GitHub, type your numeric GitHub user ID, or your pictures won't show.",
+    );
+    const owner = await ask(terminal, `The name [${DEFAULT_OWNER}]:`);
+    const text = firstAccessText(aud, email, owner);
+    if (text !== undefined) {
+      return text;
     }
-    if (account.kind === "invalid") {
-      console.log("That is not a GitHub login or a numeric ID. Try again.");
-      continue;
-    }
-    console.log("Looking the account up on GitHub...");
-    const found = await lookUp(accountUrl(account.login));
-    if (found === undefined) {
-      console.log(
-        "GitHub did not return a personal account for that login. Check the spelling, or type the numeric ID " +
-          `(the "id" field at https://api.github.com/users/<your-login>).`,
-      );
-      continue;
-    }
-    if (await confirm(terminal, `Found ${found.login}, user ID ${found.id}. Is that you?`, true)) {
-      return found.id;
-    }
+    console.log(
+      "One of those is not right: the tag is 64 characters of 0-9 and a-f, the address a whole one,",
+    );
+    console.log("and the name letters, digits, - and _ only. Try again.");
   }
 }
 
@@ -147,7 +112,7 @@ if (!existsSync("node_modules/wrangler")) {
 
 console.log("This sets up your own deployment of imaginate. It takes about fifteen minutes.");
 console.log(
-  "You need a Cloudflare account with R2 switched on (the free plan is enough), a GitHub account and an",
+  "You need a Cloudflare account with R2 and Zero Trust switched on (the free plans are enough) and an",
   "OpenRouter API key with a credit limit.",
 );
 console.log(
@@ -193,37 +158,44 @@ try {
     );
   }
 
-  step(3, "create a GitHub OAuth app (by hand, in your browser)");
   const listed = capture([...WRANGLER, "secret", "list", "--format", "json"]);
   const missing = missingSecrets(listed.status === 0 ? secretNames(listed.stdout) : undefined);
-  const needsSecrets =
-    missing.length > 0 ||
-    (await confirm(terminal, "The three secrets are already set. Set them again?", false));
-  if (needsSecrets) {
-    console.log("This is how people sign in to your deployment.");
-    console.log("If an earlier run already made the app, reuse it: open it at");
-    console.log("  https://github.com/settings/developers");
-    console.log("check the values below, and generate a new client secret there. Otherwise open");
-    console.log("  https://github.com/settings/applications/new");
-    console.log("and fill in exactly:");
-    console.log(`  Application name:            ${deployed.appName}`);
-    console.log(`  Homepage URL:                ${deployed.workerUrl}`);
-    console.log(`  Authorization callback URL:  ${deployed.callbackUrl}`);
-    console.log('Leave device flow off. Register the app, then press "Generate a new client secret".');
-    console.log("Keep that page open: the next step asks for its client ID and client secret.");
-    await ask(terminal, "Press Enter when the app exists.");
+
+  step(3, "put Cloudflare Access in front (by hand, in your browser)");
+  if (
+    missing.includes("ACCESS_CONFIG") ||
+    !(await confirm(terminal, "An Access application is already set. Skip this step?", true))
+  ) {
+    console.log("This is how people sign in to your deployment. Until it is done, nobody can use it.");
+    console.log('INSTALL.md, "Put Cloudflare Access in front", lists every setting. In short, at');
+    console.log("  https://one.dash.cloudflare.com  >  Access controls  >  Applications");
+    console.log("make a self-hosted application:");
+    console.log(`  Public hostname:   ${new URL(deployed.workerUrl).hostname}  (and the Worker itself)`);
+    console.log(
+      "  Policy:            Allow, your own email address only. Never everyone, never a whole domain.",
+    );
+    console.log("  Managed OAuth:     on, with these redirect addresses and no others:");
+    for (const redirect of CLAUDE_REDIRECTS) {
+      console.log(`                       ${redirect}`);
+    }
+    console.log("Save it, open it again, and under Destinations > Manage public paths add exactly:");
+    console.log(`  ${PUBLIC_PATHS.join("   ")}`);
+    console.log("Keep the page open: step 5 asks for the application's audience tag.");
+    await ask(terminal, "Press Enter when the application exists.");
   } else {
-    console.log("Skipped: the app's values are already stored.");
+    console.log("Skipped.");
   }
 
-  step(4, "store the three secrets in Cloudflare");
+  step(4, "store the secrets in Cloudflare");
+  const needsSecrets =
+    missing.some((name) => name !== "ACCESS_CONFIG") ||
+    (await confirm(terminal, "The secrets are already set. Set them again?", false));
   if (needsSecrets) {
     console.log(
-      "Paste each value when asked. Nothing shows as you type, and nothing is saved on this computer.",
+      "Paste your OpenRouter key when asked, from https://openrouter.ai/keys (set a monthly credit",
     );
-    console.log("  OPENROUTER_API_KEY    from https://openrouter.ai/keys (set a monthly credit limit on it)");
-    console.log("  GITHUB_CLIENT_ID      from the app you just made");
-    console.log("  GITHUB_CLIENT_SECRET  from the app you just made");
+    console.log("limit on it). Nothing shows as you type, and nothing is saved on this computer.");
+    console.log("The other secret, LINK_KEY, is made for you.");
     if (run(() => node("scripts/secrets.ts")) !== 0) {
       fail("setup: a secret was not stored. Run this again; finished steps are skipped.");
     }
@@ -232,41 +204,35 @@ try {
   }
 
   step(5, "say who may sign in");
-  if (existsSync(CONFIG_FILE)) {
-    console.log(`Using your settings file, ${CONFIG_FILE}.`);
+  if (existsSync(ACCESS_FILE)) {
+    console.log(`Using your access file, ${ACCESS_FILE}.`);
   } else {
-    console.log("Only the GitHub accounts you list can use your deployment. Start with your own.");
-    const id = await askForAccountId(terminal);
+    console.log("Only the addresses you list can use your deployment. Start with your own.");
+    const text = await askForAccess(terminal);
     mkdirSync(PRIVATE_DIR, { recursive: true, mode: 0o700 });
     // "wx": never writes over a file that appeared since the check above.
-    writeFileSync(CONFIG_FILE, firstConfigText(id), { mode: 0o600, flag: "wx" });
-    console.log(
-      `Wrote ${CONFIG_FILE}. Other settings (allowed models, limits) go there too: see config.example.json.`,
-    );
+    writeFileSync(ACCESS_FILE, text, { mode: 0o600, flag: "wx" });
+    console.log(`Wrote ${ACCESS_FILE}.`);
   }
-  if (run(() => node("scripts/config.ts", [CONFIG_FILE])) !== 0) {
+  if (run(() => node("scripts/access.ts", [ACCESS_FILE])) !== 0) {
+    fail(`setup: the access file was not accepted. Correct ${ACCESS_FILE}, then run this again.`);
+  }
+  // Optional: models, retention and limits. Without it every default holds.
+  if (existsSync(CONFIG_FILE) && run(() => node("scripts/config.ts", [CONFIG_FILE])) !== 0) {
     fail(`setup: the settings were not accepted. Correct ${CONFIG_FILE}, then run this again.`);
   }
 
-  step(6, "make a client ID for claude.ai");
-  if (savedClientId(loadSavedClients(), workerName(), "claude") !== undefined) {
-    console.log("One is already saved on this computer.");
-  } else if (run(() => node("scripts/client.ts", ["claude"])) !== 0) {
-    fail("setup: the client was not made. Run this again; finished steps are skipped.");
-  }
-  const clientId = savedClientId(loadSavedClients(), workerName(), "claude");
-
-  step(7, "add the connector in claude.ai (by hand, in your browser)");
+  step(6, "add the connector in claude.ai (by hand, in your browser)");
   console.log("In claude.ai: Settings > Connectors > Add custom connector, then fill in:");
-  console.log(`  URL:              ${deployed.connectorUrl}`);
-  console.log(`  OAuth client ID:  ${clientId ?? "the ID printed in step 6"}`);
-  console.log("  Client secret:    leave empty");
-  console.log("Connect, sign in with GitHub when asked, and open a new chat. The tools are there.");
+  console.log(`  URL:                         ${deployed.connectorUrl}`);
+  console.log("  OAuth client ID and secret:  leave both empty");
+  console.log("Connect, sign in with Cloudflare when asked, and open a new chat. The tools are there.");
   console.log("");
   console.log("Done. Optional next steps:");
   console.log(
     "  node scripts/skill.ts   builds the skill that tells Claude how to brief and check a picture",
   );
+  console.log("  config.example.json     models and limits, uploaded with node scripts/config.ts");
   console.log("To update later: git pull, npm ci, node scripts/deploy.ts.");
 } finally {
   terminal.close();

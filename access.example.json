@@ -1,0 +1,4 @@
+{
+  "aud": "<the application's audience tag: 64 characters>",
+  "accounts": [{ "email": "you@example.com", "owner": "me" }]
+}
