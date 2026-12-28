@@ -5,6 +5,14 @@ connector is affected.
 
 ## Unreleased
 
+Added: an address of your own. With a hostname in the private file `address.json`,
+`just deploy` serves the Worker from that name and switches its `workers.dev`
+address off. Without the file nothing changes. INSTALL.md, "An address of your
+own", also says how to move a deployment that is in use. Version step: minor.
+
+Skill: unchanged. Connector: nothing to redo, unless you move to a new address:
+then add it again.
+
 **Breaking: the GitHub sign-in is removed.** Cloudflare Access is now the only
 way in, and the server stores nothing about sign-ins. `just client`, the
 `clients.json` file it kept and the KV namespace are no longer used. A deployment

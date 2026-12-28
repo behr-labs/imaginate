@@ -66,7 +66,7 @@ Add the connector in claude.ai (section 7). Optionally run
 
 ## What you need
 
-- A Cloudflare account. The free plan is enough. The Worker is served from your account's `workers.dev` address.
+- A Cloudflare account. The free plan is enough. The Worker is served from your account's `workers.dev` address, or from a name under a domain of your own (step 3).
 - **R2 switched on in that account**, once: in the Cloudflare dashboard, open R2 and complete the checkout. It asks for a payment method even though the first 10 GB are free each month. Without it the deploy fails.
 - An [OpenRouter](https://openrouter.ai) API key used only for this project, **with a monthly credit limit**: that limit is the one thing that caps what this server can spend. In the OpenRouter account, switch off prompt logging and training use, and require zero data retention if you want that rule to hold whatever this server sends.
 - **Cloudflare Zero Trust switched on in that account**, once: open Zero Trust in the dashboard and choose a team name. The free plan covers up to 50 people. Access, its sign-in, is part of it.
@@ -120,6 +120,39 @@ Until steps 4 to 6 are done, the Worker answers every request with
 `server_misconfigured`. That is on purpose: with no list of who may sign in, it
 serves nobody.
 
+### An address of your own (optional)
+
+With a domain in the same Cloudflare account, the Worker can have a name under
+it. Put the name in a private file before you deploy:
+
+```
+mkdir -p -m 700 ~/.config/imaginate
+cp address.example.json ~/.config/imaginate/address.json
+```
+
+Edit the file, then run `just deploy`. Cloudflare makes the DNS record and the
+certificate. From then on the Worker answers at that name alone: the deploy
+switches its `workers.dev` address off. A deploy from a computer without the
+file switches `workers.dev` on again and leaves your own name as it is, so copy
+the file to every computer you deploy from. Each deploy starts by saying which
+address it uses.
+
+To move a deployment that is already in use, keep both addresses on until every
+app has moved. Before you deploy with the file:
+
+1. In the Cloudflare dashboard, open the Worker's settings and add the name as a
+   custom domain.
+2. In the Access application, add the name as a second public hostname with the
+   same four public paths (step 4).
+3. In claude.ai, add the connector again with the new address and remove the old
+   one.
+
+Then create the file, deploy, and take the old hostname out of the Access
+application.
+
+Pictures, settings and share tokens are kept, but a share link or a picture
+address that was given out before names the old address and stops working with it.
+
 ## 4. Put Cloudflare Access in front
 
 Access signs people in before a request reaches the Worker. In the Cloudflare
@@ -129,7 +162,7 @@ and then; the meaning is what counts.
 
 | Setting                        | Value                                                                                                                                                                                                 |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Destinations                   | Two: this Worker (production and preview URLs), so that every address it has is covered, and its `workers.dev` hostname as a public hostname, with no path                                            |
+| Destinations                   | Two: this Worker (production and preview URLs), so that every address it has is covered, and the hostname the deploy printed as a public hostname, with no path                                       |
 | Rule                           | One, Allow: your own email address. **Never "everyone", and never a whole domain**                                                                                                                    |
 | Sign-in method                 | One only, and one that proves who owns an address: the server goes by the address it reports. The Cloudflare one, limited to members of your account, needs nothing else. Switch the emailed code off |
 | Managed OAuth                  | On. Clients may register themselves, with Claude's two redirect addresses and no others: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`                     |
