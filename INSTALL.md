@@ -133,8 +133,9 @@ cp address.example.json ~/.config/imaginate/address.json
 Edit the file, then run `just deploy`. Cloudflare makes the DNS record and the
 certificate. From then on the Worker answers at that name alone: the deploy
 switches its `workers.dev` address off. A deploy from a computer without the
-file switches `workers.dev` on again, so copy the file to every computer you
-deploy from.
+file switches `workers.dev` on again and leaves your own name as it is, so copy
+the file to every computer you deploy from. Each deploy starts by saying which
+address it uses.
 
 To move a deployment that is already in use, keep both addresses on until every
 app has moved. Before you deploy with the file:
