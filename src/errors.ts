@@ -18,10 +18,15 @@ export const MESSAGES = {
   references_too_large: "The reference pictures are too large together. Use fewer or smaller ones.",
   unknown_set: "There is no reference set with that name. Use picture_guide to see the sets.",
   in_a_set:
-    "A picture in a reference set is kept. Delete the set, or save it again without this picture, then delete the picture.",
+    "A picture in a reference set is kept. Delete the set, or save it again without this picture (replace: true), then delete the picture.",
   too_many_presets: "There are already 30 presets of your own. Remove one first.",
   too_many_sets: "There are already 50 reference sets. Delete one first.",
-  too_many_running: "Too many pictures are being made at the moment. Wait for one to finish, then ask again.",
+  set_exists:
+    "There is already a reference set with that name, so nothing was saved. Tell the user what is in it. Call again with replace: true only after they say yes, or use another name.",
+  too_many_uploads:
+    "Too many uploads were opened and not used, so no new one was opened. Unused ones stop counting after a day.",
+  too_many_running:
+    "Too many pictures are being made at the moment. Wait for one to finish, then ask again. One that was deleted while it was being made counts until its model has answered.",
   too_many_versions:
     "This server is set to make fewer pictures at a time than that, so nothing was made. Ask for fewer versions. picture_guide says how many.",
   needs_confirmation:
