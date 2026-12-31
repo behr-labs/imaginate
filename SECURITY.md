@@ -44,8 +44,6 @@ Known and accepted:
   vulnerability here.
 - A picture whose job the platform stops is lost, and may have been charged.
   It is not made again by itself.
-- The limit on pictures in progress is checked before a job starts, not held
-  as a lock, so requests made at the same instant can pass it by one or two.
 - A share link, or a panel's ten-minute address, works for whoever has it.
 - OpenRouter's image replies do not name the provider that answered, so the
   provider pin cannot be checked from here.

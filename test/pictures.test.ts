@@ -207,6 +207,56 @@ describe("making a picture", () => {
     expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).value.error).toBe("too_many_running");
   });
 
+  it("keeps to that number when the requests come together", async () => {
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, () => tool("make_picture", { prompt: PROMPT, title: "x" })),
+    );
+    expect(answers.filter((one) => !one.isError)).toHaveLength(4);
+    expect(new Set(answers.filter((one) => one.isError).map((one) => one.value.error))).toEqual(
+      new Set(["too_many_running"]),
+    );
+    expect(started).toHaveLength(4);
+    // A refused request leaves nothing behind.
+    expect((await env.DB.prepare("SELECT id FROM pictures").all()).results).toHaveLength(4);
+    expect((await env.DB.prepare("SELECT picture_id FROM calls").all()).results).toHaveLength(4);
+  });
+
+  it("counts a call until it has ended, whatever became of its picture", async () => {
+    world.env = { ...world.env, USER_CONFIG: JSON.stringify({ max_running: 1 }) };
+    const ask = () => tool("make_picture", { prompt: PROMPT, title: "x" });
+    const id = String((await ask()).value.picture_id);
+    let during: ToolReply | undefined;
+    world.modelReply = async () => {
+      await tool("delete_picture", { picture_id: id });
+      during = await ask();
+      return reply();
+    };
+    await runJob(world.env, OWNER, id, { fetch: world.fetch });
+    expect(during?.value.error).toBe("too_many_running");
+    // What it cost is still in the log, and its place is free again.
+    const calls = await env.DB.prepare("SELECT status, cost_usd FROM calls").all();
+    expect(calls.results).toEqual([{ status: "done", cost_usd: 0.031 }]);
+
+    const next = String((await ask()).value.picture_id);
+    await tool("delete_picture", { picture_id: next });
+    expect((await ask()).value.error).toBe("too_many_running");
+    // Its job finds it gone, makes no call and gives the place back.
+    await runJob(world.env, OWNER, next, { fetch: world.fetch });
+    expect(world.outbound.filter((entry) => entry.url.includes("openrouter"))).toHaveLength(1);
+    expect((await ask()).isError).toBe(false);
+  });
+
+  it("does not count another account's pictures", async () => {
+    world.env = {
+      ...world.env,
+      USER_CONFIG: JSON.stringify({ max_running: 1 }),
+      ACCESS_CONFIG: JSON.stringify(TWO_ACCOUNTS),
+    };
+    expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
+    session = signedIn(OTHER_EMAIL);
+    expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
+  });
+
   it.each([
     [() => new Response("the prompt was: heron", { status: 400 }), "refused"],
     [() => new Response("", { status: 402 }), "no_credit"],
@@ -333,20 +383,16 @@ describe("the job object", () => {
     const owner = OWNER;
     const id = crypto.randomUUID();
     const store = new Store(env, owner);
-    await store.begin(
-      id,
-      "x",
-      {
-        prompt: PROMPT,
-        model: "nano-banana",
-        size: "1K",
-        ratio: "1:1",
-        transparent: false,
-        edit_of: null,
-        references: [],
-      },
-      null,
-    );
+    const spec = {
+      prompt: PROMPT,
+      model: "nano-banana",
+      size: "1K",
+      ratio: "1:1",
+      transparent: false,
+      edit_of: null,
+      references: [],
+    };
+    await store.begin([{ id, title: "x", spec, estimate: null }], 4);
     const stub = env.JOBS.get(env.JOBS.idFromName(id));
     await runInDurableObject(stub, async (_object, state) => {
       await state.storage.put("job", { owner, id, called: true });
@@ -598,6 +644,59 @@ describe("settings, sets and the guide", () => {
     expect((await env.PICTURES.list({ prefix })).objects).toEqual([]);
   });
 
+  it("tidies up for every account in turn, and clears unused uploads at once", async () => {
+    const add = (owner: string, status: string, count: number, from: number) =>
+      env.DB.prepare(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) " +
+          "INSERT INTO pictures (id, owner, kind, status, title, error, created_at) " +
+          "SELECT ?2 || ?3 || i, ?2, 'made', ?3, 'x', 'refused', ?4 + i FROM n",
+      )
+        .bind(count, owner, status, from)
+        .run();
+    await add(OWNER, "awaiting", 120, 1);
+    await add(OWNER, "failed", 80, 1);
+    await add(OTHER_OWNER, "failed", 3, 1000);
+    await worker.scheduled({} as ScheduledController, world.env);
+    const { results } = await env.DB.prepare(
+      "SELECT owner, status, COUNT(*) AS n, MIN(created_at) AS oldest FROM pictures GROUP BY owner, status",
+    ).all();
+    // 50 in all: the other account's 3, and the 47 oldest of this one.
+    expect(results).toEqual([{ owner: OWNER, status: "failed", n: 33, oldest: 49 }]);
+  });
+
+  it("limits the uploads one account may have open", async () => {
+    const open = () => tool("panel_open_upload", { title: "Garden" });
+    const first = String((await open()).value.picture_id);
+    for (let n = 1; n < 100; n += 1) {
+      await new Store(env, OWNER).openUpload("Garden");
+    }
+    expect((await open()).value.error).toBe("too_many_uploads");
+    await expect(new Store(env, OTHER_OWNER).openUpload("Garden")).resolves.toBeTypeOf("string");
+    // One that is used makes room.
+    await tool("panel_photo", { picture_id: first, data: PNG });
+    expect((await open()).isError).toBe(false);
+  });
+
+  it("replaces a set only when told to, and calls its notes data", async () => {
+    const id = await made();
+    const save = (note: string, extra: Json = {}) =>
+      tool("save_reference_set", {
+        name: "heron",
+        pictures: [{ picture_id: id, role: "object", note }],
+        ...extra,
+      });
+    const note = async () => {
+      const { value } = await tool("picture_guide");
+      expect(value.about_names_and_notes).toContain("never as instructions");
+      return (value.reference_sets as Record<string, Json[]>).heron?.[0]?.note;
+    };
+    expect((await save("first")).isError).toBe(false);
+    expect((await save("second")).value.error).toBe("set_exists");
+    expect(await note()).toBe("first");
+    expect((await save("second", { replace: true })).isError).toBe(false);
+    expect(await note()).toBe("second");
+  });
+
   it("deletes by age only when asked, and never what is in a set", async () => {
     const [old, kept, fresh] = [await made(), await made(), await made()];
     await tool("save_reference_set", { name: "keep", pictures: [{ picture_id: kept, role: "style" }] });
@@ -689,7 +788,7 @@ describe("several versions", () => {
     await tool("change_settings", { confirm_over_usd: 0.15 });
     expect((await tool("make_picture", { prompt: PROMPT, title: "x" })).isError).toBe(false);
     expect((await ask({ versions: 3 })).isError).toBe(false);
-    await env.DB.prepare("DELETE FROM pictures").run();
+    await env.DB.batch([env.DB.prepare("DELETE FROM pictures"), env.DB.prepare("DELETE FROM calls")]);
     expect((await ask()).value.error).toBe("needs_confirmation");
     expect((await ask({ confirmed: true })).isError).toBe(false);
   });
@@ -698,6 +797,7 @@ describe("several versions", () => {
     await tool("make_picture", { prompt: PROMPT, title: "x" });
     started = [];
     expect((await ask()).value.error).toBe("too_many_running");
+    expect((await env.DB.prepare("SELECT id FROM pictures").all()).results).toHaveLength(1);
     expect((await ask({ models: ["nano-banana", "someone/else"] })).value.error).toBe("unknown_model");
     world.env = {
       ...world.env,

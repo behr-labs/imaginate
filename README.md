@@ -32,11 +32,11 @@ their own copy: there is no shared service.
 | `delete_picture`                             | Deletes one for good, with its prompt and links.                                       |
 | `share_picture`, `stop_sharing`              | Makes a link to one picture, and switches its links off.                               |
 | `add_photos`                                 | Opens the panel for your own photos.                                                   |
-| `save_reference_set`, `delete_reference_set` | Keeps a named group of reference pictures.                                             |
+| `save_reference_set`, `delete_reference_set` | Keeps a named group of reference pictures. Replacing one has to be asked for.          |
 | `change_settings`                            | Changes the everyday settings.                                                         |
 
-Leave `make_picture`, `make_versions`, `delete_picture`, `share_picture` and `change_settings`
-on "ask first" in Claude's connector settings if you want to approve each one.
+Leave `make_picture`, `make_versions`, `delete_picture`, `share_picture`, `save_reference_set`
+and `change_settings` on "ask first" in Claude's connector settings if you want to approve each one.
 
 ### The models
 
@@ -86,14 +86,14 @@ without it the server refuses everything.
 
 `config.json`, uploaded with `just config`, holds the rest. It is optional.
 
-| Setting                  | Default | Meaning                                                                                      |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------- |
-| `allowed_models`         | all     | The model keys that may be used.                                                             |
-| `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model).                         |
-| `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                                         |
-| `allow_safety_retention` | none    | Model keys excepted from that rule: see [Allowing GPT Image](INSTALL.md#allowing-gpt-image). |
-| `max_running`            | 4       | Pictures one account may have in progress. It also caps how many versions one request makes. |
-| `timeout_s`              | 300     | How long one model call may take, up to 600.                                                 |
+| Setting                  | Default | Meaning                                                                                                                                                              |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allowed_models`         | all     | The model keys that may be used.                                                                                                                                     |
+| `extra_models`           | none    | Models of your own: see [Adding a model](INSTALL.md#adding-a-model).                                                                                                 |
+| `require_zero_retention` | `true`  | Ask OpenRouter only for endpoints that keep nothing.                                                                                                                 |
+| `allow_safety_retention` | none    | Model keys excepted from that rule: see [Allowing GPT Image](INSTALL.md#allowing-gpt-image).                                                                         |
+| `max_running`            | 4       | Pictures one account may have in progress. One deleted while it is being made counts until its model has answered. It also caps how many versions one request makes. |
+| `timeout_s`              | 300     | How long one model call may take, up to 600.                                                                                                                         |
 
 **Everyday settings** are kept on the server, one set for each account, and
 Claude changes them when you ask. The cost limit there (`confirm_over_usd`,
@@ -141,7 +141,7 @@ Four parties see something:
 - **Anyone who has a link has the picture.** A share link works for whoever holds it until it runs out. The panel's ten-minute addresses are the same, and the browser that opens one may remember it.
 - **What is visible in a photo stays in it.** A house number or a face is part of the picture. Only hidden details are removed. The colour profile and the pixel density are kept.
 - **Someone who can use your Claude account can use this server**, up to the credit limit on your OpenRouter key.
-- **Text inside a picture, or in a page Claude reads, may try to steer Claude.** The worst it can do here is make, delete or share your pictures or change everyday settings. Keep those tools on "ask first" if that matters to you.
+- **Text inside a picture, or in a page Claude reads, may try to steer Claude.** The worst it can do here is make, delete or share your pictures, or change everyday settings and reference sets. The notes in those come back in later chats, and a set's notes go into the prompt of each picture made with it. Keep those tools on "ask first" if that matters to you.
 - **Deleted from the bucket is not deleted everywhere.** Cloudflare can restore the database, with titles in it, for some days, and a chat keeps what it was shown.
 - **The four picture addresses are open to the internet.** A panel and the holder of a share link cannot sign in. A stranger gets nothing from them but "not found", yet can use up the day's free requests with them, and Cloudflare's free plan stops answering when those run out.
 - **Whoever controls your Cloudflare account controls the sign-in**, as well as the storage.

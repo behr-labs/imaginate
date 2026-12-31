@@ -99,6 +99,7 @@ export async function runJob(
     const spec: JobSpec | null = await store.spec(id);
     if (spec === null || (await store.find(id))?.status !== "working") {
       // Deleted before it began, or already dealt with: a start that was repeated late must not pay again.
+      await store.notCalled(id);
       return;
     }
     // Checked again here: the settings file may have changed since the job was accepted.

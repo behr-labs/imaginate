@@ -51,6 +51,25 @@ describe("unpacking a streamed reply", () => {
     expect(JSON.parse(reply.text)).toMatchObject({ 'a"b': "\\", c: '\\"' });
   });
 
+  it.each([1000, 65_536, 200_010])("reads a very long run of escapes in pieces of %i bytes", async (step) => {
+    // In the last case the first piece ends one letter after the run.
+    const run = "\\".repeat(200_000);
+    const text = `{"note":"${run}xx","data":[{"b64_json":"${bytes.toBase64()}"}],"usage":{"cost":0.03}}`;
+    const reply = await unpackReply(stream(text, step));
+    expect(new Uint8Array(await reply.picture.arrayBuffer())).toEqual(bytes);
+    expect(reply.cost).toBe(0.03);
+    expect(reply.text.length).toBeLessThan(5000);
+  });
+
+  it("reads a reply of very many short texts, and stops at the limit inside one piece", async () => {
+    const many = (count: number) =>
+      `{"notes":[${'"",'.repeat(count)}""],"data":[{"b64_json":"${bytes.toBase64()}"}]}`;
+    expect((await unpackReply(stream(many(60_000), 1_000_000))).picture.size).toBe(bytes.length);
+    await expect(unpackReply(stream(many(300_000), 1_000_000))).rejects.toMatchObject({
+      problem: "too_long",
+    });
+  });
+
   it("takes the first picture of several", async () => {
     const text = `{"data":[{"b64_json":"${bytes.toBase64()}"},{"b64_json":"AAAA"}]}`;
     const { picture, cost } = await unpackReply(stream(text, 500));

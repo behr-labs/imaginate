@@ -5,6 +5,15 @@ connector is affected.
 
 ## Unreleased
 
+Security: a set of low-severity fixes to the limit on pictures in progress, the
+panel's share buttons, the daily tidy-up, reference sets and the reading of
+replies. Update your deployment. Two things look different: `save_reference_set`
+no longer replaces a set unless it is told to (`replace`), and an account can have
+100 unused uploads open. Version step: minor.
+
+Skill: upload it again, if you use it. Connector: deploy again, nothing to redo in
+claude.ai, but open a new chat to see the changed tool.
+
 Added: an address of your own. With a hostname in the private file `address.json`,
 `just deploy` serves the Worker from that name and switches its `workers.dev`
 address off. Without the file nothing changes. INSTALL.md, "An address of your

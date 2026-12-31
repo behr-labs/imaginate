@@ -65,14 +65,25 @@ export function buildRequest(request: PictureRequest, zeroRetention: boolean): R
 
 const PICTURE_NEXT = /"b64_json"\s*:\s*"$/;
 
+/** How many backslashes stand directly before a place in a text. */
+function slashesBefore(text: string, end: number): number {
+  let at = end;
+  while (at > 0 && text[at - 1] === "\\") {
+    at -= 1;
+  }
+  return end - at;
+}
+
+/** A text without the escape that a cut near its end may have broken: \uXXXX, the longest, has five characters after its backslash. */
+function withoutLastEscape(text: string): string {
+  const at = text.lastIndexOf("\\");
+  return at === -1 || text.length - at > 6 ? text : text.slice(0, at + 1 - slashesBefore(text, at + 1));
+}
+
 /** Where a piece of JSON text ends, or -1. A quote after an odd number of backslashes belongs to the text. */
 function closingQuote(text: string): number {
   for (let at = text.indexOf('"'); at !== -1; at = text.indexOf('"', at + 1)) {
-    let slashes = 0;
-    while (text[at - 1 - slashes] === "\\") {
-      slashes += 1;
-    }
-    if (slashes % 2 === 0) {
+    if (slashesBefore(text, at) % 2 === 0) {
       return at;
     }
   }
@@ -105,6 +116,8 @@ export async function unpackReply(
   let bytes = 0;
   let pictureChars = 0;
   let rest = "";
+  // The end of `rest`, kept apart: looking at the end of a long text that is still growing copies it each time.
+  let tail = "";
   let pending = "";
   let inside: "picture" | "text" | null = null;
   let pictures = 0;
@@ -113,6 +126,13 @@ export async function unpackReply(
   let skipped = 0;
 
   const fail = (problem: ReplyProblem) => new UnpackError(problem, rest + kept, pictureChars);
+  const add = (text: string): void => {
+    rest += text;
+    if (rest.length > MAX_REST_CHARS) {
+      throw fail("too_long");
+    }
+    tail = (tail + text).slice(-60);
+  };
   const decode = (text: string): void => {
     if (pictures > 1 || text === "") {
       return;
@@ -143,12 +163,12 @@ export async function unpackReply(
       for (;;) {
         if (inside === null) {
           const quote = pending.indexOf('"');
-          rest += quote === -1 ? pending : pending.slice(0, quote + 1);
+          add(quote === -1 ? pending : pending.slice(0, quote + 1));
           pending = quote === -1 ? "" : pending.slice(quote + 1);
           if (quote === -1) {
             break;
           }
-          inside = PICTURE_NEXT.test(rest.slice(-60)) ? "picture" : "text";
+          inside = PICTURE_NEXT.test(tail) ? "picture" : "text";
           pictures += inside === "picture" ? 1 : 0;
         } else if (inside === "picture") {
           const end = pending.indexOf('"');
@@ -161,30 +181,28 @@ export async function unpackReply(
             break;
           }
           decode(text);
-          rest += '"';
+          add('"');
           pending = pending.slice(end + 1);
           inside = null;
         } else {
           const end = closingQuote(pending);
           if (end === -1) {
-            // An escape may be cut in two, so the backslashes at the end wait for the next piece.
-            const whole = pending.length - (/\\+$/.exec(pending)?.[0].length ?? 0);
+            // An escape may be cut in two, so a backslash without its other half waits for the next piece.
+            const whole = pending.length - (slashesBefore(pending, pending.length) % 2);
             keep(pending.slice(0, whole));
             pending = pending.slice(whole);
             break;
           }
           keep(pending.slice(0, end));
           // A cut may fall inside an escape, so the last one goes too.
-          rest += skipped === 0 ? kept : `${kept.replace(/\\+[^\\]{0,5}$/, "")}${leftOut(skipped)}`;
-          rest += '"';
-          pending = pending.slice(end + 1);
-          inside = null;
+          const text = skipped === 0 ? kept : `${withoutLastEscape(kept)}${leftOut(skipped)}`;
           kept = "";
           skipped = 0;
+          add(text);
+          add('"');
+          pending = pending.slice(end + 1);
+          inside = null;
         }
-      }
-      if (rest.length > MAX_REST_CHARS) {
-        throw fail("too_long");
       }
       if (done) {
         break;

@@ -74,7 +74,7 @@ const LONG_EDGE = 3072; // photos are reduced to this before they are sent
 const MAX_SEND = 11e6;
 const $ = (id) => document.getElementById(id);
 const waiting = new Map();
-let last = 0, can = {}, id = "", shown = null, started = false, working = 0;
+let last = 0, can = {}, id = "", shown = null, started = false, working = 0, opening = 0;
 
 // ---- Talking to the app that shows this panel ----
 const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
@@ -302,7 +302,13 @@ async function versions(group) {
   }
 }
 async function openVersion(picture) {
-  const now = await tool("panel_status", { picture_id: picture });
+  // Only the version asked for last is shown, and one that is still loading gives way at once.
+  const turn = ++opening;
+  shown = null;
+  let now;
+  try { now = await tool("panel_status", { picture_id: picture }); }
+  catch (error) { if (turn === opening) throw error; }
+  if (turn !== opening) return;
   if (now.status !== "done") throw new Error(now.message || "That version is not finished.");
   id = picture;
   $("link").hidden = $("other").hidden = true;
@@ -312,6 +318,7 @@ async function openVersion(picture) {
   finished(now);
 }
 function back() {
+  opening += 1;
   shown = null;
   show("versions"); say(""); resize();
 }
@@ -378,19 +385,30 @@ $("smaller").onclick = () => busy($("smaller"), () => save(async () => {
   await handOver(await draw(image, wide, high, edge, "image/jpeg", 0.9), "jpg");
 }));
 $("open").onclick = () => busy($("open"), openFull);
-$("share").onclick = () => busy($("share"), async () => {
-  const made = await tool("share_picture", { picture_id: id });
+// Both work on the picture that was on screen when the button was pressed, whatever is there when the answer comes.
+// Never both at once: the answers could come in another order than the server did the work.
+const alone = (button, other, work) => busy(button, async () => {
+  other.disabled = true;
+  try { await work(); } finally { other.disabled = false; }
+});
+$("share").onclick = () => alone($("share"), $("unshare"), async () => {
+  const own = shown;
+  const made = await tool("share_picture", { picture_id: own.picture_id });
+  own.shared_until = made.works_until;
+  if (shown !== own) { say(`A link was made for "${own.title}", which is no longer on screen. Open it again to share it or to stop sharing.`); return; }
   $("link").textContent = made.link;
   $("link").hidden = false;
   sharing(made.works_until);
   try { await navigator.clipboard.writeText(made.link); $("note").textContent += " Link copied."; }
   catch { $("note").textContent += " Tap the link to select it, then copy it."; }
 });
-$("unshare").onclick = () => busy($("unshare"), async () => {
-  await tool("stop_sharing", { picture_id: id });
-  $("link").hidden = true;
-  sharing(null);
-  say("The link no longer works.");
+$("unshare").onclick = () => alone($("unshare"), $("share"), async () => {
+  const own = shown;
+  const { links_switched_off: off } = await tool("stop_sharing", { picture_id: own.picture_id });
+  own.shared_until = null;
+  if (shown === own) { $("link").hidden = true; sharing(null); }
+  const which = shown === own ? "this picture" : `"${own.title}"`;
+  say(off > 0 ? `No link to ${which} works any longer.` : `There was no link to ${which} to switch off.`);
 });
 
 // ---- The user's own photos ----

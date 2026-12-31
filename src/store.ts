@@ -38,6 +38,15 @@ export interface Place {
   readonly version: number;
 }
 
+/** A picture that is about to be made. */
+export interface Start {
+  readonly id: string;
+  readonly title: string;
+  readonly spec: JobSpec;
+  readonly estimate: number | null;
+  readonly place?: Place | undefined;
+}
+
 /** What a job needs to know. Kept in the picture's own folder, and deleted with it. */
 export interface JobSpec {
   readonly prompt: string;
@@ -72,6 +81,10 @@ export const LOST_AFTER_MS = 16 * 60_000;
 /** An upload nobody used, and a picture that failed: its prompt is removed too, since no list shows it. */
 const ABANDONED_AFTER_MS = 24 * 3_600_000;
 export const MAX_SETS = 50;
+/** Uploads one account may have open and unused. */
+export const MAX_OPEN_UPLOADS = 100;
+/** Unfinished pictures that one tidy-up removes, shared evenly among the accounts. */
+const TIDY_LIMIT = 50;
 
 const FILES = ["full", "small", "spec", "reply"] as const;
 type File = (typeof FILES)[number];
@@ -167,48 +180,21 @@ export class Store {
     return results;
   }
 
-  async running(): Promise<number> {
-    const row = await this.#db
-      .prepare("SELECT COUNT(*) AS n FROM pictures WHERE owner = ? AND status = 'working' AND created_at > ?")
-      .bind(this.owner, Date.now() - LOST_AFTER_MS)
-      .first<{ n: number }>();
-    return row?.n ?? 0;
-  }
-
-  /** Records a picture that is about to be made. The words of the request go to the bucket, not the index. */
-  async begin(
-    id: string,
-    title: string,
-    spec: JobSpec,
-    estimate: number | null,
-    place?: Place,
-  ): Promise<void> {
-    await this.#files.put(this.#key(id, "spec"), JSON.stringify(spec));
+  /**
+   * Records pictures that are about to be made, all of them or none. False when they would bring the
+   * account past `limit` in progress. The count and the rows are one transaction, so nothing comes between.
+   *
+   * It counts the call log, not the pictures: a call goes on, and is paid for, after its picture is deleted.
+   */
+  async begin(starts: readonly Start[], limit: number): Promise<boolean> {
+    const [first] = starts;
+    if (first === undefined) {
+      return false;
+    }
     const now = Date.now();
-    await this.#db.batch([
-      this.#db
-        .prepare(
-          "INSERT INTO pictures (id, owner, kind, status, title, model, size, ratio, parent_id, created_at, group_id, version) " +
-            "VALUES (?, ?, 'made', 'working', ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(
-          id,
-          this.owner,
-          title,
-          spec.model,
-          spec.size,
-          spec.ratio,
-          spec.edit_of,
-          now,
-          place?.group ?? null,
-          place?.version ?? null,
-        ),
-      this.#db
-        .prepare(
-          "INSERT INTO calls (picture_id, owner, model, size, reference_count, status, estimate_usd, created_at) " +
-            "VALUES (?, ?, ?, ?, ?, 'working', ?, ?)",
-        )
-        .bind(
+    const [taken] = await this.#db.batch(
+      starts.flatMap(({ id, title, spec, estimate, place }) => {
+        const call = [
           id,
           this.owner,
           spec.model,
@@ -216,8 +202,58 @@ export class Store {
           spec.references.length + (spec.edit_of === null ? 0 : 1),
           estimate,
           now,
-        ),
-    ]);
+        ];
+        const intoCalls =
+          "INSERT INTO calls (picture_id, owner, model, size, reference_count, status, estimate_usd, created_at) " +
+          "SELECT ?1, ?2, ?3, ?4, ?5, 'working', ?6, ?7 WHERE ";
+        return [
+          // The first row is written only when there is room for all, and the others only when it was.
+          id === first.id
+            ? this.#db
+                .prepare(
+                  `${intoCalls}(SELECT COUNT(*) FROM calls WHERE owner = ?2 AND status = 'working' AND created_at > ?8) + ?9 <= ?10`,
+                )
+                .bind(...call, now - LOST_AFTER_MS, starts.length, limit)
+            : this.#db
+                .prepare(`${intoCalls}EXISTS (SELECT 1 FROM calls WHERE picture_id = ?8)`)
+                .bind(...call, first.id),
+          this.#db
+            .prepare(
+              "INSERT INTO pictures (id, owner, kind, status, title, model, size, ratio, parent_id, created_at, group_id, version) " +
+                "SELECT ?1, ?2, 'made', 'working', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 " +
+                "WHERE EXISTS (SELECT 1 FROM calls WHERE picture_id = ?1)",
+            )
+            .bind(
+              id,
+              this.owner,
+              title,
+              spec.model,
+              spec.size,
+              spec.ratio,
+              spec.edit_of,
+              now,
+              place?.group ?? null,
+              place?.version ?? null,
+            ),
+        ];
+      }),
+    );
+    return (taken?.meta.changes ?? 0) > 0;
+  }
+
+  /** The words of a request go to the bucket, not the index. */
+  async putSpec(id: string, spec: JobSpec): Promise<void> {
+    await this.#files.put(this.#key(id, "spec"), JSON.stringify(spec));
+  }
+
+  /** Closes the log of a job that ended without a model call. */
+  async notCalled(id: string): Promise<void> {
+    await this.#db
+      .prepare(
+        "UPDATE calls SET status = 'cancelled' WHERE owner = ? AND picture_id = ? AND status = 'working'",
+      )
+      .bind(this.owner, id)
+      .run();
   }
 
   async spec(id: string): Promise<JobSpec | null> {
@@ -334,12 +370,17 @@ export class Store {
 
   async openUpload(title: string): Promise<string> {
     const id = crypto.randomUUID();
-    await this.#db
+    const now = Date.now();
+    const { meta } = await this.#db
       .prepare(
-        "INSERT INTO pictures (id, owner, kind, status, title, created_at) VALUES (?, ?, 'photo', 'awaiting', ?, ?)",
+        "INSERT INTO pictures (id, owner, kind, status, title, created_at) SELECT ?1, ?2, 'photo', 'awaiting', ?3, ?4 " +
+          "WHERE (SELECT COUNT(*) FROM pictures WHERE owner = ?2 AND status = 'awaiting' AND created_at > ?5) < ?6",
       )
-      .bind(id, this.owner, title, Date.now())
+      .bind(id, this.owner, title, now, now - ABANDONED_AFTER_MS, MAX_OPEN_UPLOADS)
       .run();
+    if (meta.changes === 0) {
+      throw new PictureError("too_many_uploads");
+    }
     return id;
   }
 
@@ -413,18 +454,22 @@ export class Store {
     return new Map(results.map((row) => [row.name, JSON.parse(row.pictures) as Reference[]]));
   }
 
-  async saveSet(name: string, references: readonly Reference[]): Promise<void> {
+  async saveSet(name: string, references: readonly Reference[], replace: boolean): Promise<void> {
     const sets = await this.sets();
     if (!sets.has(name) && sets.size >= MAX_SETS) {
       throw new PictureError("too_many_sets");
     }
-    await this.#db
+    const { meta } = await this.#db
       .prepare(
-        "INSERT INTO reference_sets (owner, name, pictures) VALUES (?, ?, ?) " +
-          "ON CONFLICT (owner, name) DO UPDATE SET pictures = excluded.pictures",
+        `INSERT INTO reference_sets (owner, name, pictures) VALUES (?, ?, ?) ON CONFLICT (owner, name) DO ${
+          replace ? "UPDATE SET pictures = excluded.pictures" : "NOTHING"
+        }`,
       )
       .bind(this.owner, name, JSON.stringify(references))
       .run();
+    if (meta.changes === 0) {
+      throw new PictureError("set_exists");
+    }
   }
 
   async deleteSet(name: string): Promise<boolean> {
@@ -488,13 +533,23 @@ export async function findShare(
 export async function tidy(env: Pick<Env, "DB" | "PICTURES">): Promise<void> {
   const now = Date.now();
   await env.DB.prepare("DELETE FROM shares WHERE expires_at <= ?").bind(now).run();
-  const { results: abandoned } = await env.DB.prepare(
-    "SELECT owner, id FROM pictures WHERE status != 'done' AND created_at < ? LIMIT 50",
+  // An upload nobody used and a photo that was refused have no files, so their rows are all there is.
+  await env.DB.prepare(
+    "DELETE FROM pictures WHERE created_at < ? AND (status = 'awaiting' OR (kind = 'photo' AND status = 'failed' AND error = 'bad_photo'))",
   )
     .bind(now - ABANDONED_AFTER_MS)
+    .run();
+  // The oldest of each account first, then the second oldest of each, so that no account waits for another.
+  const { results: abandoned } = await env.DB.prepare(
+    "SELECT owner, id FROM (SELECT owner, id, created_at, " +
+      "ROW_NUMBER() OVER (PARTITION BY owner ORDER BY created_at, id) AS turn " +
+      "FROM pictures WHERE status != 'done' AND created_at < ?) ORDER BY turn, created_at LIMIT ?",
+  )
+    .bind(now - ABANDONED_AFTER_MS, TIDY_LIMIT)
     .all<{ owner: string; id: string }>();
-  for (const { owner, id } of abandoned) {
-    await new Store(env, owner).remove([id]);
+  // One account at a time: removing them one by one would pass the 50 queries a run may make on the free plan.
+  for (const owner of new Set(abandoned.map((picture) => picture.owner))) {
+    await new Store(env, owner).remove(abandoned.filter((one) => one.owner === owner).map(({ id }) => id));
   }
   const { results: owners } = await env.DB.prepare("SELECT owner FROM settings").all<{ owner: string }>();
   for (const { owner } of owners) {

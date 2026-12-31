@@ -330,11 +330,18 @@ function buildServer(context: ToolContext, uri: string): McpServer {
     {
       title: "Save a reference set",
       description:
-        "Saves a named group of stored pictures to use as references again and again. Replaces a set with the same name.",
-      inputSchema: z.strictObject({ name: setName, pictures: z.array(reference).min(1).max(14) }),
+        "Saves a named group of stored pictures to use as references again and again. Only when the user asks for it or agrees to it.",
+      inputSchema: z.strictObject({
+        name: setName,
+        pictures: z.array(reference).min(1).max(14),
+        replace: z
+          .boolean()
+          .default(false)
+          .describe("True only after the user agreed to replace the set that already has this name."),
+      }),
       annotations: DESTROY,
     },
-    (input) => guarded(async () => answer(await saveSet(context, input.name, input.pictures))),
+    (input) => guarded(async () => answer(await saveSet(context, input.name, input.pictures, input.replace))),
   );
 
   server.registerTool(
