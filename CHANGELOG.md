@@ -14,6 +14,13 @@ no longer replaces a set unless it is told to (`replace`), and an account can ha
 Skill: upload it again, if you use it. Connector: deploy again, nothing to redo in
 claude.ai, but open a new chat to see the changed tool.
 
+Fixed: the private-terms scan (`just check-neutral` and the scan before a push) reads
+file names with accents in the history, which git writes as codes, and matches an
+accented letter however it is stored. Run `just check-neutral` once if your
+`terms.txt` holds a term with an accent or in another script. Version step: patch.
+
+Skill: unchanged. Connector: unchanged, nothing to deploy.
+
 Added: an address of your own. With a hostname in the private file `address.json`,
 `just deploy` serves the Worker from that name and switches its `workers.dev`
 address off. Without the file nothing changes. INSTALL.md, "An address of your
